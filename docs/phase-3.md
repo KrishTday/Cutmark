@@ -1,5 +1,7 @@
 # Phase 3A — caption delivery
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 Historical phase checkpoint: the current implementation and verification inventory are tracked in [the complete checklist](backlog.md), [Phase 4](phase-4.md) and [Phase 5](phase-5.md). Portable versions 1–3 and database version 7 supersede the earlier format/storage versions described below.
 
 Implemented locally on October 14, 2026. This completes the caption-delivery portion of Phase 3, not the entire deliverable-quality phase. [Export settings and presets are now implemented in Phase 3B](phase-3-export.md). [Portable project recovery and expanded storage management are now completed in Phase 3C](phase-3-recovery.md). No hosting or infrastructure changes are included.

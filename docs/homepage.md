@@ -1,5 +1,7 @@
 # Homepage redesign
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 Implemented locally on 14 October 2026. This task does not commit, push or deploy the redesign.
 
 ## User journeys

@@ -1,5 +1,7 @@
 # Cutmark implementation checklist
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 The five recommended phases have working core user flows in the local build. This is a product backlog: completion of those phases does not mean every conditional/P3 extension or every device has been implemented or verified. The distinctions below are intentional; deferred controls are not exposed as working features.
 
 ## Phase status

@@ -1,5 +1,7 @@
 # Editing workspace simplification
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 The default editor now emphasizes the source preview, trim timeline, optional captions and a visible export action. This work remains local and uncommitted.
 
 ## Changes

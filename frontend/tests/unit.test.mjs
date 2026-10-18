@@ -485,3 +485,19 @@ test("homepage labels actual current edited duration rather than an earlier rend
  assert.deepEqual(home.projectDuration({duration:2,sourceIsExport:true}),{seconds:2,label:"Saved video"});
  assert.equal(home.projectDuration({duration:NaN}),null);
 });
+
+const simple = await module("simple-project");
+test("simple editor protects edits that need the removed tools", async () => {
+ const {DEFAULT_FRAMING,DEFAULT_AUDIO}=await module("adjustments");
+ const project={id:"simple",fileName:"source.mp4",createdAt:1,duration:20,captionsVtt:null,sceneMarkers:[],ranges:[{...range,sourceId:"simple"}],framing:DEFAULT_FRAMING,audioAdjustments:DEFAULT_AUDIO,captionDelivery:"sidecar",exportPreferences:{resolution:"source",quality:"balanced",audio:"keep"}};
+ assert.equal(simple.usesExtendedTools(project),false);
+ for(const patch of [{ranges:[range,{...range,id:"r2"}]},{titles:[{}]},{images:[{}]},{clips:[{}]},{captionDelivery:"both"},{framing:{...DEFAULT_FRAMING,zoom:1.5}},{audioAdjustments:{...DEFAULT_AUDIO,mute:true}},{exportPreferences:{...project.exportPreferences,resolution:"720p"}},{assembly:{sources:[{}]}}]) assert.equal(simple.usesExtendedTools({...project,...patch}),true,JSON.stringify(patch));
+});
+test("simple editor restores original legacy timestamps once and keeps corrected cues",()=>{
+ const project={id:"legacy",fileName:"source.mp4",createdAt:1,duration:5,trimStart:10,trimEnd:15,captionsVtt:"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nLegacy café\n",sceneMarkers:[2]};
+ const decisions=simple.simpleDecisions(project,30,true);
+ assert.equal(decisions.ranges[0].start,10);assert.equal(decisions.captions[0].start,11);assert.equal(decisions.sceneMarkers[0],12);
+ const exportOnly=simple.simpleDecisions(project,5,false);assert.equal(exportOnly.ranges[0].start,0);assert.equal(exportOnly.ranges[0].end,5);assert.equal(exportOnly.captions[0].start,1);
+ const corrected={...project,captionTimebase:"source",markerTimebase:"source",captions:[{id:3,start:12,end:13,text:""}],sceneMarkers:[12]};
+ const restored=simple.simpleDecisions(corrected,30,true);assert.deepEqual(restored.captions,corrected.captions);assert.deepEqual(restored.sceneMarkers,[12]);
+});

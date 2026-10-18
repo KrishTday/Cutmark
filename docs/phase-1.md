@@ -1,5 +1,7 @@
 # Phase 1 — trust and revision safety
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 Historical phase checkpoint: the current implementation and verification inventory are tracked in [the complete checklist](backlog.md), [Phase 4](phase-4.md) and [Phase 5](phase-5.md). Portable versions 1–3 and database version 7 supersede the earlier format/storage versions described below.
 
 Implemented locally on main, October 14, 2026. The active checkout was relocated to Desktop/School Notes/Self made Projects/splice; the older workspace path no longer exists. The unrelated pre-existing untracked binary_ninja_lockdownbrowser_dll_functions.md was preserved. No hosting or infrastructure changes are included.

@@ -2,7 +2,7 @@
 
 <img src="frontend/public/cutmark-logo-transparent.png" alt="Cutmark logo" width="160">
 
-Cutmark is a local browser-based video editor for precise trims, joined ranges, named clips and small multi-source assemblies. Correct captions, reframe footage, adjust audio, add titles/logos, and export a reviewed MP4.
+Cutmark is a local browser-based video editor for trimming one video, detecting cuts, correcting optional English captions, and downloading an MP4 with a separate subtitle file.
 
 **Try it live:** [cutmark.dev](https://cutmark.dev)
 
@@ -10,28 +10,18 @@ Cutmark is a local browser-based video editor for precise trims, joined ranges, 
 
 ## Features
 
-- Import MP4, MOV, WebM, and MKV videos.
-- Set an exact trim range by dragging the timeline or entering timecodes.
-- Review decoded source thumbnails and audio peaks, zoom the timeline, and navigate long footage.
-- Preview and loop a selection, review cut context, step decoded frames, and change preview speed/volume.
-- Keep, split, remove and reorder source sections with exact video/sample timing.
-- Export named clips sequentially with independent captured formats and safe cancellation.
-- Assemble up to four local sources, including mixed dimensions/frame rates and missing-media relinking.
-- Reframe landscape, square and portrait versions with fit/fill, drag/scale, rotation/flips and preview-only guides.
-- Adjust exported gain/mute/fades separately from listening volume; review measured pause suggestions.
-- Add timed titles/lower thirds and transparent local image/logo layers.
-- Capture source/composed PNGs and download a timecoded edit report.
-- Scan source or selected footage with recorded coverage, sensitivity and frame refinement; confirm, move or dismiss scene candidates safely.
-- Add searchable named source markers with color and notes, independent of scene detection.
-- Independently transcribe English captions for the selection or full source.
-- Correct, search, split, merge, shift and replace captions with undo and readability guidance.
-- Import/export reviewed SRT/VTT, style captions, and choose actual burned-in MP4 captions or subtitle files.
-- Save portable project files/source-inclusive bundles and reusable output/naming presets.
-- Autosave unfinished projects and reopen them in the current browser.
-- Undo and redo range, caption, marker, framing, audio, title/image and assembly decisions.
-- Inspect actual source frames, enter hour timecodes, and cancel processing safely.
-- Keep previous exports downloadable while revising or retrying.
-- Keep video processing on the device; source clips are not uploaded to an application server.
+- Import a local video and preview the source.
+- Set one trim range with thin timeline handles or exact timecodes.
+- Detect likely scene changes, jump between cuts, and optionally snap trim edges to them.
+- Generate English captions, correct their words and source times, and download SRT subtitles.
+- Process the selection and download a checked MP4; previous successful exports remain available during edits or failed retries.
+- Undo and redo trim, cut-detection and caption edits.
+- Autosave drafts and reopen recent projects in the current browser.
+- Download the stored source; keep separate backups because browser storage can be cleared.
+- Keep earlier projects that use advanced tools unchanged, download a full source-inclusive backup, or start a separate simple copy.
+- Keep video processing on the device; the English speech model downloads on first use.
+
+The active editor returns to the original small workflow. Multi-source assembly, reframing, overlays, named clip queues and advanced panels are no longer exposed. Their supporting code and earlier phase tests remain for compatibility and history. See [the current workflow](docs/original-workflow.md).
 
 ## Technologies
 

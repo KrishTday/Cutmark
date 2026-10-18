@@ -1,5 +1,7 @@
 # Phase 3B — export settings and inspection
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 Historical phase checkpoint: the current implementation and verification inventory are tracked in [the complete checklist](backlog.md), [Phase 4](phase-4.md) and [Phase 5](phase-5.md). Portable versions 1–3 and database version 7 supersede the earlier format/storage versions described below.
 
 Implemented locally on October 14, 2026. Caption delivery was completed in [Phase 3A](phase-3.md). This step implements actual export resolution/quality/audio settings, useful presets and persistent measured output inspection. [Portable recovery, names/duplication and cache management are now completed in Phase 3C](phase-3-recovery.md). No hosting changes are included.

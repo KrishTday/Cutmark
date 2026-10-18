@@ -1,5 +1,7 @@
 # Phase 4 — Repurposing and richer edits
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 The Phase 4 core flows are implemented: keep/reorder/remove sections, extract named clips, prepare common aspect ratios, reposition and orient footage, adjust exported audio, and finish with timed titles and local transparent images. The simple one-range editor remains the default. Advanced panels are collapsed until needed.
 
 ## Implementation and verification

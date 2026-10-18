@@ -1,4 +1,4 @@
-import Editor from "@/components/Editor";
+import SimpleEditor from "@/components/SimpleEditor";
 import HomeLink from "@/components/HomeLink";
 
 function BrandMark() {
@@ -18,7 +18,7 @@ export default function Home() {
       </div>
     </header>
 
-    <div id="main-content" tabIndex={-1}><Editor /></div>
+    <div id="main-content" tabIndex={-1}><section className="basic-intro"><h1>Make a clean cut.</h1><p>Trim a video, detect cuts, and add captions. Runs locally in your browser.</p></section><SimpleEditor /></div>
 
     <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4 text-[11px] text-ink-faint">
       <span>Cutmark</span>

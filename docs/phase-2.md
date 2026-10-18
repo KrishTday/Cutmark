@@ -1,5 +1,7 @@
 # Phase 2 — visual editing and transcript workflow
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 Historical phase checkpoint: the current implementation and verification inventory are tracked in [the complete checklist](backlog.md), [Phase 4](phase-4.md) and [Phase 5](phase-5.md). Portable versions 1–3 and database version 7 supersede the earlier format/storage versions described below.
 
 Implemented locally on October 14, 2026. This delivers the core daily-editing portion of the Phase 2 backlog. It preserves the source-based project and validated, revision-aware export contracts from Phase 1. Scene analysis/review and editorial markers are now implemented as a second Phase 2 increment. Remaining language, device verification and workspace customization work is explicitly deferred below.

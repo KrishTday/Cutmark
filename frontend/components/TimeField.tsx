@@ -11,6 +11,8 @@ export default function TimeField({ value, label, disabled, validate, onCommit }
   const text = draft.value === value ? draft.text : formatTime(value);
   const error = draft.value === value ? draft.error : "";
   const commit = () => {
+    // Display rounding must not alter precise source boundaries just by focusing and leaving the field.
+    if (text === formatTime(value)) { setDraft({ value, text, error: "" }); return; }
     const parsed = parseTime(text);
     const message = parsed === null ? "Use seconds, MM:SS or HH:MM:SS, with optional decimals." : validate(parsed);
     if (message) { setDraft({ value, text, error: message }); return; }

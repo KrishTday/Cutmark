@@ -1,5 +1,7 @@
 # Phase 5 — Advanced workflow
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 The selected Phase 5 workflows are implemented: a small multi-source media bin, reviewable transcript and pause edits, sequential clip exports, reusable output/naming presets, and local handoff artifacts. This phase does not assert that every optional P3 idea in the 100-item product backlog has shipped.
 
 | Backlog | Implemented workflow | Relevant verification |

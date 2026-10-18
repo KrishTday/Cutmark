@@ -1,5 +1,7 @@
 # Phase 3C — portable recovery and storage
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 Historical phase checkpoint: the current implementation and verification inventory are tracked in [the complete checklist](backlog.md), [Phase 4](phase-4.md) and [Phase 5](phase-5.md). Portable versions 1–3 and database version 7 supersede the earlier format/storage versions described below.
 
 Implemented locally on October 14, 2026. Together with [caption delivery](phase-3.md) and [export settings](phase-3-export.md), this completes Phase 3 for the supported single-source, single-range Windows Edge workflows. No hosting, accounts or cloud processing are introduced.

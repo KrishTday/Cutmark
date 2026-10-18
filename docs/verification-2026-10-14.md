@@ -1,5 +1,7 @@
 # Final local verification — 14 October 2026
 
+> Historical implementation record. The active editor now uses the [original smaller workflow](original-workflow.md); the advanced controls described below are no longer exposed.
+
 The completed static production build was served on Windows at http://127.0.0.1:4174 and tested with headless Microsoft Edge. Production files remained unchanged throughout the final browser run.
 
 ## Results
