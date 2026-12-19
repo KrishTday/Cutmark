@@ -250,7 +250,7 @@ export async function processLocally(
     try{
       video=await processOrderedSources([{id:outputRanges[0].sourceId,file}],outputRanges,options.outputSpec,message=>onProgress("trimming","working",message),signal??new AbortController().signal,options.captionRender,options.titleRender,options.imageRender,options.forceFFmpeg);
       onProgress("trimming","complete","Joined video is ready.");
-    }catch(error){
+    }catch{
       throwIfCancelled(signal);
       onProgress("trimming","working","Switching to direct FFmpeg export…");
       // Fall through to direct FFmpeg concat below for maximum compatibility
