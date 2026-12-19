@@ -89,6 +89,12 @@ export default function CutmarkStudio() {
   const [exporting, setExporting] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [sideTab, setSideTab] = useState<"clips" | "effects" | "transform" | "settings">("clips");
+  const [compareOn, setCompareOn] = useState(false);
+  const [guide, setGuide] = useState<"none" | "thirds" | "vertical">("none");
+  const [vuLevel, setVuLevel] = useState(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const connectedVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -214,6 +220,98 @@ export default function CutmarkStudio() {
     },
     [layout]
   );
+
+  // Live audio VU meter via Web Audio API AnalyserNode
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !playing) return;
+    let raf = 0;
+    try {
+      if (connectedVideoRef.current !== v) {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (Ctx) {
+          const ctx = new Ctx();
+          const source = ctx.createMediaElementSource(v);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 128;
+          source.connect(analyser);
+          analyser.connect(ctx.destination);
+          audioCtxRef.current = ctx;
+          analyserRef.current = analyser;
+          connectedVideoRef.current = v;
+        }
+      }
+      if (audioCtxRef.current?.state === "suspended") {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+    } catch {
+      // Safe fallback if browser blocks Web Audio capture
+    }
+    const analyser = analyserRef.current;
+    if (!analyser) return;
+    const buf = new Uint8Array(analyser.frequencyBinCount);
+    const tick = () => {
+      analyser.getByteFrequencyData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i];
+      const avg = buf.length ? sum / buf.length : 0;
+      setVuLevel(Math.min(100, Math.round((avg / 140) * 100)));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, url]);
+
+  // Move selected clip left or right on the timeline
+  function moveClip(dir: -1 | 1) {
+    if (!selectedClip || clips.length <= 1) return;
+    const idx = clips.findIndex((c) => c.id === selectedClip.id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= clips.length) return;
+    const copy = [...clips];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    commit(copy);
+    setStatus(`Moved ${item.label} to slot ${target + 1}.`);
+  }
+
+  // Export exact current frame (with live color grade & transform baked in) as PNG
+  function grabFrame() {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth || !v.videoHeight) {
+      setStatus("Load a video frame first.");
+      return;
+    }
+    const fx = activeItem?.clip.fx ?? DEFAULT_FX;
+    const canvas = document.createElement("canvas");
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.filter = `brightness(${fx.brightness}%) contrast(${fx.contrast}%) saturate(${fx.saturate}%) sepia(${fx.warmth}%) blur(${fx.blur}px)`;
+    ctx.save();
+    ctx.translate(canvas.width / 2 + fx.panX, canvas.height / 2 + fx.panY);
+    ctx.rotate((fx.rotate * Math.PI) / 180);
+    ctx.scale((fx.zoom / 100) * (fx.flipX ? -1 : 1), fx.zoom / 100);
+    ctx.drawImage(v, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height);
+    ctx.restore();
+    if (fx.vignette > 0) {
+      const grad = ctx.createRadialGradient(
+        canvas.width / 2, canvas.height / 2, canvas.width * 0.25,
+        canvas.width / 2, canvas.height / 2, Math.max(canvas.width, canvas.height) * 0.65
+      );
+      grad.addColorStop(0, "transparent");
+      grad.addColorStop(1, `rgba(0,0,0,${fx.vignette / 100})`);
+      ctx.filter = "none";
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    const link = document.createElement("a");
+    link.download = `cutmark-frame-${fmt(playhead).replace(":", "-")}.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+    setStatus("Frame saved as PNG.");
+  }
 
   // Smooth 60fps playhead tracking while playing (instead of choppy 4fps timeupdate)
   useEffect(() => {
@@ -428,10 +526,12 @@ export default function CutmarkStudio() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // Live video style from active clip
+  // Live video style from active clip (when compareOn is active, shows ungraded original!)
   const activeFx = activeItem?.clip.fx ?? DEFAULT_FX;
   const videoStyle: CSSProperties = {
-    filter: `brightness(${activeFx.brightness}%) contrast(${activeFx.contrast}%) saturate(${activeFx.saturate}%) sepia(${activeFx.warmth}%) blur(${activeFx.blur}px)`,
+    filter: compareOn
+      ? "none"
+      : `brightness(${activeFx.brightness}%) contrast(${activeFx.contrast}%) saturate(${activeFx.saturate}%) sepia(${activeFx.warmth}%) blur(${activeFx.blur}px)`,
     transform: `translate(${activeFx.panX}px, ${activeFx.panY}px) scale(${activeFx.zoom / 100}) rotate(${activeFx.rotate}deg) scaleX(${activeFx.flipX ? -1 : 1})`,
     cursor: activeFx.zoom > 100 ? (panning ? "grabbing" : "grab") : "pointer",
   };
@@ -555,7 +655,12 @@ export default function CutmarkStudio() {
                 <div className="insp-section">
                   <div className="insp-head">
                     <span className="insp-label">Looks · {selectedClip.label}</span>
-                    <button type="button" className="insp-reset" onClick={() => updateFx(DEFAULT_FX)}>Reset</button>
+                    <div style={{ display: "flex", gap: 10 }}>
+                      <button type="button" className="insp-reset" onClick={() => setCompareOn((v) => !v)}>
+                        {compareOn ? "Show graded" : "Before / After"}
+                      </button>
+                      <button type="button" className="insp-reset" onClick={() => updateFx(DEFAULT_FX)}>Reset</button>
+                    </div>
                   </div>
                   <div className="insp-presets">
                     {PRESETS.map((p) => (
@@ -625,6 +730,16 @@ export default function CutmarkStudio() {
                     Flip
                   </button>
                 </div>
+                <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <span className="insp-label">Framing guide</span>
+                  <div className="insp-row">
+                    {([["none", "Off"], ["thirds", "Thirds"], ["vertical", "9:16 Reels"]] as const).map(([id, label]) => (
+                      <button key={id} type="button" className={`s-btn${guide === id ? " active" : ""}`} onClick={() => setGuide(id)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )
           )}
@@ -646,6 +761,12 @@ export default function CutmarkStudio() {
                       {sp}×
                     </button>
                   ))}
+                </div>
+                <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 5 }}>
+                  <span className="insp-label">Audio Level</span>
+                  <div className="vu-meter" aria-label="Live audio level">
+                    <div className="vu-fill" style={{ width: `${playing && !selectedClip.muted ? vuLevel : 0}%` }} />
+                  </div>
                 </div>
               </div>
             )
@@ -706,7 +827,9 @@ export default function CutmarkStudio() {
                 onPause={() => setPlaying(false)}
                 onTimeUpdate={handleTimeUpdate}
               />
-              {activeFx.vignette > 0 && <div className="monitor-vignette" style={vignetteStyle} />}
+              {activeFx.vignette > 0 && !compareOn && <div className="monitor-vignette" style={vignetteStyle} />}
+              {guide === "thirds" && <div className="monitor-guide-thirds" aria-hidden="true" />}
+              {guide === "vertical" && <div className="monitor-guide-vertical" aria-hidden="true" />}
             </div>
           )}
 
@@ -731,6 +854,15 @@ export default function CutmarkStudio() {
             </button>
             <button type="button" className="s-btn danger" disabled={clips.length <= 1 || !selectedClip} onClick={deleteClip}>
               Delete clip
+            </button>
+            <button type="button" className="s-btn" disabled={clips.length <= 1 || !selectedClip} onClick={() => moveClip(-1)} title="Move clip left">
+              ←
+            </button>
+            <button type="button" className="s-btn" disabled={clips.length <= 1 || !selectedClip} onClick={() => moveClip(1)} title="Move clip right">
+              →
+            </button>
+            <button type="button" className="s-btn" disabled={!url} onClick={grabFrame} title="Save current frame as PNG">
+              Grab frame
             </button>
             <button type="button" className="s-btn" disabled={!past.length} onClick={undo}>
               Undo
