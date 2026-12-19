@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { processLocally } from "@/lib/local-processing";
 import { probeMedia, type MediaMetadata } from "@/lib/media";
@@ -90,15 +91,15 @@ export default function CutmarkStudio() {
 
   // Build timeline offsets for every clip.
   const layout = useMemo(() => {
-    let cursor = 0;
-    const mapped = clips.map((c) => {
-      const length = Math.max(0.1, (c.sourceEnd - c.sourceStart) / c.speed);
-      const start = cursor;
-      const end = cursor + length;
-      cursor = end;
-      return { clip: c, start, end, length };
-    });
-    return { items: mapped, total: cursor };
+    return clips.reduce<{ items: { clip: Clip; start: number; end: number; length: number }[]; total: number }>(
+      (acc, c) => {
+        const length = Math.max(0.1, (c.sourceEnd - c.sourceStart) / c.speed);
+        const start = acc.total;
+        const end = start + length;
+        return { items: [...acc.items, { clip: c, start, end, length }], total: end };
+      },
+      { items: [], total: 0 }
+    );
   }, [clips]);
 
   const activeItem = useMemo(() => {
@@ -386,7 +387,7 @@ export default function CutmarkStudio() {
       {/* Top Header */}
       <header className="studio-topbar">
         <div className="studio-brand">
-          <a href="/">Cutmark</a>
+          <Link href="/">Cutmark</Link>
           <span className="studio-filename">{activeName}</span>
         </div>
 
