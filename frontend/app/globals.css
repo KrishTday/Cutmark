@@ -166,6 +166,19 @@ button {
   color: var(--bg);
 }
 
+.s-btn.ready {
+  background: rgba(78, 168, 123, 0.14);
+  border-color: rgba(78, 168, 123, 0.55);
+  color: #7fd4a8;
+  font-weight: 500;
+}
+
+.s-btn.ready:hover:not(:disabled) {
+  background: rgba(78, 168, 123, 0.24);
+  border-color: #7fd4a8;
+  color: #a4e4c2;
+}
+
 .s-btn:disabled {
   opacity: 0.32;
   cursor: default;

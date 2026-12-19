@@ -568,7 +568,7 @@ export default function CutmarkStudio() {
             {file ? "Replace" : "Import"}
           </button>
           {downloadUrl && (
-            <a className="s-btn" href={downloadUrl} download={`cutmark-${file?.name ?? "export.mp4"}`}>
+            <a className="s-btn ready" href={downloadUrl} download={`cutmark-${file?.name ?? "export.mp4"}`}>
               Download MP4
             </a>
           )}
