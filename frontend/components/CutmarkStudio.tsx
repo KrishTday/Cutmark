@@ -14,6 +14,8 @@ type ClipFx = {
   blur: number;
   vignette: number;
   zoom: number;
+  panX: number;
+  panY: number;
   rotate: number;
   flipX: boolean;
 };
@@ -36,6 +38,8 @@ const DEFAULT_FX: ClipFx = {
   blur: 0,
   vignette: 0,
   zoom: 100,
+  panX: 0,
+  panY: 0,
   rotate: 0,
   flipX: false,
 };
@@ -87,6 +91,13 @@ export default function CutmarkStudio() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const trackAreaRef = useRef<HTMLDivElement>(null);
+  const playheadRef = useRef<HTMLDivElement>(null);
+  const scrubbingRef = useRef(false);
+  const seekRafRef = useRef<number | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+  const panDragRef = useRef<{ x: number; y: number; startX: number; startY: number } | null>(null);
+  const [panning, setPanning] = useState(false);
   const clipCounter = useRef(1);
 
   // Build timeline offsets for every clip.
@@ -201,6 +212,56 @@ export default function CutmarkStudio() {
       setSelectedId(item.clip.id);
     },
     [layout]
+  );
+
+  // Smooth 60fps playhead tracking while playing (instead of choppy 4fps timeupdate)
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = () => {
+      const v = videoRef.current;
+      if (v && activeItem && !scrubbingRef.current && layout.total > 0) {
+        const srcT = v.currentTime;
+        const t = Math.max(
+          0,
+          Math.min(
+            layout.total,
+            activeItem.start + (srcT - activeItem.clip.sourceStart) / activeItem.clip.speed
+          )
+        );
+        if (playheadRef.current) {
+          playheadRef.current.style.left = `${(t / layout.total) * 100}%`;
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, activeItem, layout.total]);
+
+  // Coalesced scrubbing: updates playhead instantly at 60fps, seeks video smoothly
+  const scrubToClientX = useCallback(
+    (clientX: number) => {
+      const el = trackAreaRef.current;
+      if (!el || !layout.total) return;
+      const box = el.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - box.left) / box.width));
+      const target = ratio * layout.total;
+      if (playheadRef.current) {
+        playheadRef.current.style.left = `${ratio * 100}%`;
+      }
+      pendingSeekRef.current = target;
+      if (seekRafRef.current === null) {
+        seekRafRef.current = requestAnimationFrame(() => {
+          seekRafRef.current = null;
+          if (pendingSeekRef.current !== null) {
+            seekTimeline(pendingSeekRef.current);
+            pendingSeekRef.current = null;
+          }
+        });
+      }
+    },
+    [layout.total, seekTimeline]
   );
 
   // Sync video element properties whenever active clip changes
@@ -354,8 +415,10 @@ export default function CutmarkStudio() {
       if (e.code === "Space") { e.preventDefault(); togglePlay(); }
       else if (e.key.toLowerCase() === "c") { e.preventDefault(); splitClip(); }
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteClip(); }
-      else if (e.key === "ArrowLeft") { e.preventDefault(); seekTimeline(playhead - 1); }
-      else if (e.key === "ArrowRight") { e.preventDefault(); seekTimeline(playhead + 1); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); seekTimeline(playhead - (e.shiftKey ? 0.1 : 1)); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); seekTimeline(playhead + (e.shiftKey ? 0.1 : 1)); }
+      else if (e.key === ",") { e.preventDefault(); seekTimeline(playhead - 1 / 30); }
+      else if (e.key === ".") { e.preventDefault(); seekTimeline(playhead + 1 / 30); }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -365,7 +428,8 @@ export default function CutmarkStudio() {
   const activeFx = activeItem?.clip.fx ?? DEFAULT_FX;
   const videoStyle: CSSProperties = {
     filter: `brightness(${activeFx.brightness}%) contrast(${activeFx.contrast}%) saturate(${activeFx.saturate}%) sepia(${activeFx.warmth}%) blur(${activeFx.blur}px)`,
-    transform: `scale(${activeFx.zoom / 100}) rotate(${activeFx.rotate}deg) scaleX(${activeFx.flipX ? -1 : 1})`,
+    transform: `translate(${activeFx.panX}px, ${activeFx.panY}px) scale(${activeFx.zoom / 100}) rotate(${activeFx.rotate}deg) scaleX(${activeFx.flipX ? -1 : 1})`,
+    cursor: activeFx.zoom > 100 ? (panning ? "grabbing" : "grab") : "pointer",
   };
   const vignetteStyle: CSSProperties = {
     background: `radial-gradient(circle, transparent 48%, rgba(0,0,0,${activeFx.vignette / 100}) 100%)`,
@@ -452,9 +516,32 @@ export default function CutmarkStudio() {
                 ref={videoRef}
                 src={url}
                 playsInline
+                draggable={false}
                 className="monitor-video"
                 style={videoStyle}
-                onClick={togglePlay}
+                onPointerDown={(e) => {
+                  if (activeFx.zoom <= 100 || !selectedClip) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  panDragRef.current = { x: e.clientX, y: e.clientY, startX: selectedClip.fx.panX, startY: selectedClip.fx.panY };
+                  setPanning(true);
+                }}
+                onPointerMove={(e) => {
+                  const d = panDragRef.current;
+                  if (!d) return;
+                  updateFx({ panX: Math.round(d.startX + (e.clientX - d.x)), panY: Math.round(d.startY + (e.clientY - d.y)) });
+                }}
+                onPointerUp={(e) => {
+                  if (!panDragRef.current) return;
+                  panDragRef.current = null;
+                  setPanning(false);
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+                }}
+                onDoubleClick={() => {
+                  if (activeFx.panX !== 0 || activeFx.panY !== 0) updateFx({ panX: 0, panY: 0 });
+                }}
+                onClick={() => {
+                  if (activeFx.zoom <= 100) togglePlay();
+                }}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
                 onTimeUpdate={handleTimeUpdate}
@@ -536,8 +623,19 @@ export default function CutmarkStudio() {
                 <span className="insp-label">Transform</span>
                 <label className="insp-slider">
                   <span>Zoom <b>{selectedClip.fx.zoom}%</b></span>
-                  <input type="range" min={100} max={180} value={selectedClip.fx.zoom} onChange={(e) => updateFx({ zoom: +e.target.value })} />
+                  <input type="range" min={100} max={250} value={selectedClip.fx.zoom} onChange={(e) => {
+                    const nextZoom = +e.target.value;
+                    updateFx(nextZoom <= 100 ? { zoom: 100, panX: 0, panY: 0 } : { zoom: nextZoom });
+                  }} />
                 </label>
+                {selectedClip.fx.zoom > 100 && (
+                  <div className="insp-row">
+                    <button type="button" className="s-btn" onClick={() => updateFx({ panX: 0, panY: 0 })}>
+                      Center pan
+                    </button>
+                    <span className="tl-hint">Drag video to pan</span>
+                  </div>
+                )}
                 <div className="insp-row">
                   <button
                     type="button"
@@ -609,7 +707,7 @@ export default function CutmarkStudio() {
             </button>
           </div>
 
-          <span className="tl-hint">Space play · C split · Del remove · Click timeline to jump</span>
+          <span className="tl-hint">Space play · C split · Del remove · Drag ruler to scrub</span>
 
           <div className="tl-group">
             <button type="button" className="s-btn" onClick={() => setZoomScale((z) => Math.max(1, +(z - 0.5).toFixed(1)))}>
@@ -623,15 +721,28 @@ export default function CutmarkStudio() {
         </div>
 
         <div className="tl-scroll">
-          <div className="tl-track-area" style={{ width: `${zoomScale * 100}%` }}>
-            {/* Ruler */}
+          <div ref={trackAreaRef} className="tl-track-area" style={{ width: `${zoomScale * 100}%` }}>
+            {/* Ruler — smooth pointer-capture drag scrubbing */}
             <div
               className="tl-ruler"
-              onClick={(e) => {
+              onPointerDown={(e) => {
                 if (!layout.total) return;
-                const box = e.currentTarget.getBoundingClientRect();
-                const ratio = (e.clientX - box.left) / box.width;
-                seekTimeline(ratio * layout.total);
+                e.currentTarget.setPointerCapture(e.pointerId);
+                scrubbingRef.current = true;
+                videoRef.current?.pause();
+                scrubToClientX(e.clientX);
+              }}
+              onPointerMove={(e) => {
+                if (!scrubbingRef.current) return;
+                scrubToClientX(e.clientX);
+              }}
+              onPointerUp={(e) => {
+                if (!scrubbingRef.current) return;
+                scrubbingRef.current = false;
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+              }}
+              onPointerCancel={() => {
+                scrubbingRef.current = false;
               }}
             >
               {ticks.map((t) => (
@@ -677,6 +788,7 @@ export default function CutmarkStudio() {
             {/* Playhead */}
             {layout.total > 0 && (
               <div
+                ref={playheadRef}
                 className="tl-playhead"
                 style={{ left: `${Math.max(0, Math.min(100, (playhead / layout.total) * 100))}%` }}
               />

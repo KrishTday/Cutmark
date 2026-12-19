@@ -411,8 +411,9 @@ button {
 
 .tl-ruler {
   position: relative;
-  height: 20px;
-  cursor: pointer;
+  height: 26px;
+  cursor: ew-resize;
+  touch-action: none;
   border-bottom: 1px solid var(--border);
 }
 
