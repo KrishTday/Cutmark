@@ -1,6 +1,6 @@
 # Cutmark
 
-<img src="frontend/public/cutmark-logo-transparent.png" alt="Cutmark logo" width="140">
+<img src="frontend/app/icon.svg" alt="Cutmark logo" width="112">
 
 I wanted a simple video editor that runs right in the browser without having to open a heavy desktop app just to trim a clip, find cuts, or grab captions. Cutmark keeps everything on your device and exports a checked MP4 plus a separate `.srt` file.
 
