@@ -1,5 +1,5 @@
 "use client";
-import {useCallback,useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState,type CSSProperties} from "react";
 import SimpleTimeline from "./SimpleTimeline";
 import TimeField from "./TimeField";
 import {createHistory,editReducer,type EditAction,type EditDecisions} from "@/lib/editable-project";
@@ -18,7 +18,18 @@ import {projectEditedAt,recentProjects as sortedProjects} from "@/lib/home-proje
 const empty=():EditDecisions=>({ranges:[],captions:[],sceneMarkers:[],scenesDetected:false,includeSceneDetection:false});
 type Output={start:number;end:number;blob:Blob;url:string;revision:number;id:string;duration:number;vtt:string|null;name:string;metadata?:MediaMetadata;settings:NonNullable<SavedProject["exportSettings"]>};
 type Work="checking"|"opening"|"cuts"|"captions"|"processing"|"backup"|null;
-type SidebarTab="scenes"|"captions"|"details";
+type SidebarTab="scenes"|"effects"|"captions"|"details";
+type EffectState={brightness:number;contrast:number;saturate:number;warmth:number;blur:number};
+
+const DEFAULT_FX:EffectState={brightness:100,contrast:100,saturate:100,warmth:0,blur:0};
+const FX_PRESETS:{name:string;fx:EffectState}[]=[
+ {name:"Clean",fx:DEFAULT_FX},
+ {name:"Cinema",fx:{brightness:96,contrast:118,saturate:88,warmth:8,blur:0}},
+ {name:"Moody",fx:{brightness:88,contrast:124,saturate:74,warmth:0,blur:0}},
+ {name:"B&W",fx:{brightness:102,contrast:122,saturate:0,warmth:0,blur:0}},
+ {name:"Warm",fx:{brightness:104,contrast:106,saturate:112,warmth:26,blur:0}},
+ {name:"Crisp",fx:{brightness:102,contrast:116,saturate:118,warmth:0,blur:0}},
+];
 const ACCEPTED_TYPES=["video/mp4","video/quicktime","video/webm","video/x-matroska"];
 
 export default function SimpleEditor(){
@@ -26,10 +37,11 @@ export default function SimpleEditor(){
  const [identity,setIdentity]=useState<{id:string;createdAt:number;original:boolean}|null>(null),[loaded,setLoaded]=useState<SavedProject|null>(null);
  const [history,setHistory]=useState(()=>createHistory(empty())),historyRef=useRef(history);
  const [result,setResult]=useState<Output|null>(null),[work,setWork]=useState<Work>(null),[message,setMessage]=useState(""),[error,setError]=useState("");
- const [includeCaptions,setIncludeCaptions]=useState(false),[snap,setSnap]=useState(false),[currentTime,setCurrentTime]=useState(0);
+ const [includeCaptions,setIncludeCaptions]=useState(false),[snap,setSnap]=useState(false),[currentTime,setCurrentTime]=useState(0),[isPlaying,setIsPlaying]=useState(false);
  const [projects,setProjects]=useState<SavedProjectSummary[]>([]),[historyState,setHistoryState]=useState<"loading"|"ready"|"failed">("loading"),[historyMessage,setHistoryMessage]=useState("");
  const [saveStatus,setSaveStatus]=useState(""),[saved,setSaved]=useState<{id:string;revision:number;output:Output|null;includeCaptions:boolean}|null>(null),[saveAttempt,setSaveAttempt]=useState(0);
  const [sidebarTab,setSidebarTab]=useState<SidebarTab>("scenes"),[dragging,setDragging]=useState(false);
+ const [fx,setFx]=useState<EffectState>(DEFAULT_FX);
  const video=useRef<HTMLVideoElement>(null),fileInput=useRef<HTMLInputElement>(null),selection=useRef(false),seekRequest=useRef(0),mounted=useRef(true),generation=useRef(0),activeId=useRef<string|null>(null);
  const operation=useRef<AbortController|null>(null),saveQueue=useRef<Promise<void>>(Promise.resolve()),persistRef=useRef<()=>Promise<void>>(async()=>{});
  const busy=work!==null,blocked=Boolean(loaded&&usesExtendedTools(loaded)),edits=history.present,range=edits.ranges[0],start=range?.start??0,end=range?.end??0,duration=media?.duration??0;
@@ -64,11 +76,42 @@ export default function SimpleEditor(){
  const sourceCaptions=cues.length?"data:text/vtt;charset=utf-8,"+encodeURIComponent(serializeCaptions(cues)):undefined;
  const outputCues=mapCuesToOutput(cues,edits.ranges).filter(cue=>cue.text.trim()&&isSubtitleInterval(cue.start,cue.end));
  const valid=Boolean(media&&range&&!validateRange(start,end,duration,media.frameRate));
+ const fxStyle=useMemo<CSSProperties>(()=>({
+  filter:`brightness(${fx.brightness}%) contrast(${fx.contrast}%) saturate(${fx.saturate}%) sepia(${fx.warmth}%) blur(${fx.blur}px)`,
+ }),[fx]);
+ const fxDirty=fx.brightness!==100||fx.contrast!==100||fx.saturate!==100||fx.warmth!==0||fx.blur!==0;
+
  function begin(kind:Work){operation.current?.abort();const job={id:++generation.current,controller:new AbortController()};operation.current=job.controller;setWork(kind);setError("");return job;}
  function current(job:{id:number;controller:AbortController}){return mounted.current&&generation.current===job.id&&!job.controller.signal.aborted;}
  function finish(job:{id:number;controller:AbortController}){if(current(job)){setWork(null);operation.current=null;}}
  function cancel(){generation.current++;operation.current?.abort();operation.current=null;setWork(null);setMessage("Cancelled. Your source, caption edits and previous export are preserved.");}
  function seek(time:number){seekRequest.current++;selection.current=false;if(video.current)video.current.currentTime=Math.max(0,Math.min(duration,time));}
+ function togglePlay(){
+  const el=video.current;if(!el||!media)return;
+  if(el.paused)void el.play().catch(()=>setError("Press play on the video to start playback."));
+  else el.pause();
+ }
+ function setInAtPlayhead(){
+  if(!range||!media||blocked)return;
+  const t=video.current?.currentTime??currentTime;
+  const clamped=Math.max(0,Math.min(end-0.05,t));
+  if(!validateRange(clamped,end,duration,media.frameRate)){changeRange(clamped,end);setMessage("In point set to "+formatTime(clamped,2));}
+ }
+ function setOutAtPlayhead(){
+  if(!range||!media||blocked)return;
+  const t=video.current?.currentTime??currentTime;
+  const clamped=Math.min(duration,Math.max(start+0.05,t));
+  if(!validateRange(start,clamped,duration,media.frameRate)){changeRange(start,clamped);setMessage("Out point set to "+formatTime(clamped,2));}
+ }
+ function splitAtPlayhead(){
+  if(!media||blocked)return;
+  const t=video.current?.currentTime??currentTime;
+  if(t<=0.05||t>=duration-0.05){setMessage("Move the playhead inside the clip to split.");return;}
+  if(cuts.some(c=>Math.abs(c-t)<0.12)){setMessage("There's already a cut right here.");return;}
+  const nextMarkers=[...cuts,t].sort((a,b)=>a-b);
+  change({...historyRef.current.present,sceneMarkers:nextMarkers},"Split at playhead");
+  setMessage("Cut added at "+formatTime(t,2)+".");
+ }
  function pickFile(selected:File|undefined){
   if(!selected||busy)return;
   const ext=selected.name.split(".").pop()?.toLowerCase();
@@ -79,7 +122,7 @@ export default function SimpleEditor(){
  async function openFile(selected:File,original=true){
   const job=begin("checking"),id=crypto.randomUUID();activeId.current=id;seekRequest.current++;selection.current=false;
   // eslint-disable-next-line react-hooks/purity
-  setLoaded(null);setIdentity({id,createdAt:Date.now(),original});setFile(selected);setSourceUrl(URL.createObjectURL(selected));setMedia(null);setResult(null);setSaved(null);setCurrentTime(0);setIncludeCaptions(false);setSnap(false);setSidebarTab("scenes");send({type:"reset",value:empty()});setMessage("Checking the video…");setHistoryMessage("");
+  setLoaded(null);setIdentity({id,createdAt:Date.now(),original});setFile(selected);setSourceUrl(URL.createObjectURL(selected));setMedia(null);setResult(null);setSaved(null);setCurrentTime(0);setIsPlaying(false);setIncludeCaptions(false);setSnap(false);setFx(DEFAULT_FX);setSidebarTab("scenes");send({type:"reset",value:empty()});setMessage("Checking the video…");setHistoryMessage("");
   try{const info=await probeMedia(selected,job.controller.signal);if(!current(job))return;setMedia(info);send({type:"reset",value:{...empty(),ranges:[{id:crypto.randomUUID(),sourceId:id,start:0,end:info.duration}]}});setMessage("");}
   catch(error){if(current(job))setError(error instanceof Error?error.message:"This video could not be read.");}
   finally{finish(job);}
@@ -89,14 +132,14 @@ export default function SimpleEditor(){
   try{
    await saveQueue.current.catch(()=>{});const project=await loadSavedProject(summary.id);job.controller.signal.throwIfAborted();const blob=project.sourceVideo??project.video;if(!blob)throw Error("The saved media is missing. Choose its source video to start a new project.");
    const info=await probeMedia(blob,job.controller.signal);if(!current(job))return;const original=Boolean(project.sourceVideo)&&!project.sourceIsExport,decisions=simpleDecisions(project,info.duration,original),invalid=validateSequence(decisions.ranges,project.id,info.duration,info.frameRate);if(invalid)throw Error(invalid);
-   const source=new File([blob],project.fileName,{type:blob.type});activeId.current=project.id;seekRequest.current++;selection.current=false;setLoaded(project);setFile(source);setSourceUrl(URL.createObjectURL(source));setMedia(info);setIdentity({id:project.id,createdAt:project.createdAt,original});setSaved(null);setCurrentTime(0);setSnap(false);setIncludeCaptions(Boolean(project.includeCaptions));send({type:"reset",value:decisions,revision:project.revision??0});
+   const source=new File([blob],project.fileName,{type:blob.type});activeId.current=project.id;seekRequest.current++;selection.current=false;setLoaded(project);setFile(source);setSourceUrl(URL.createObjectURL(source));setMedia(info);setIdentity({id:project.id,createdAt:project.createdAt,original});setSaved(null);setCurrentTime(0);setIsPlaying(false);setSnap(false);setIncludeCaptions(Boolean(project.includeCaptions));send({type:"reset",value:decisions,revision:project.revision??0});
    const settings=project.exportSettings??{width:info.width,height:info.height,audio:info.hasAudio,timing:"source" as const,captions:"sidecar" as const,processor:"automatic" as const};
    setResult(project.video?{start:project.exportTrimStart??decisions.ranges[0].start,end:project.exportTrimEnd??decisions.ranges[0].end,blob:project.video,url:URL.createObjectURL(project.video),revision:project.exportRevision??0,id:project.exportId??project.id+"-legacy",duration:project.duration,vtt:project.exportCaptionsVtt??null,name:settings.fileName??outputFileName(project.fileName.replace(/\.[^.]+$/,""),DEFAULT_EXPORT_PREFERENCES),metadata:project.exportMetadata,settings}:null);
    setSaveStatus("Saved in this browser");setMessage(original?"":"This older project uses its saved export as the source. The original footage was not retained.");
   }catch(error){if(current(job)){setError(error instanceof Error?error.message:"Project could not be opened.");setMessage("");}}
   finally{finish(job);}
  }
- async function newVideo(){try{await persist();}catch(error){setError(error instanceof Error?error.message:"Save failed. Download your source and export before leaving.");return;}cancel();activeId.current=null;setFile(null);setSourceUrl(null);setMedia(null);setIdentity(null);setLoaded(null);setResult(null);setSaved(null);setMessage("");setError("");setHistoryMessage("");send({type:"reset",value:empty()});void refresh();}
+ async function newVideo(){try{await persist();}catch(error){setError(error instanceof Error?error.message:"Save failed. Download your source and export before leaving.");return;}cancel();activeId.current=null;setFile(null);setSourceUrl(null);setMedia(null);setIdentity(null);setLoaded(null);setResult(null);setSaved(null);setFx(DEFAULT_FX);setIsPlaying(false);setMessage("");setError("");setHistoryMessage("");send({type:"reset",value:empty()});void refresh();}
  async function scan(job:{id:number;controller:AbortController},decisions:EditDecisions,replace=false){
   if(!file||!media||!identity)throw Error("Choose a video first.");
   const found=await analyzeScenes(file,identity.id,media.duration,0,media.duration,{mode:"quick",sensitivity:"balanced",scope:"source"},text=>{if(current(job))setMessage(text);},job.controller.signal);if(!current(job))throw new DOMException("Cancelled","AbortError");
@@ -136,12 +179,31 @@ export default function SimpleEditor(){
  function patchCue(id:number,patch:Partial<CaptionCue>,typing=false){change({...historyRef.current.present,captions:historyRef.current.present.captions.map(cue=>cue.id===id?{...cue,...patch}:cue)},typing?"Edit caption text":"Adjust caption",typing?"caption-"+id:undefined);}
  function addCue(){const playhead=video.current?.currentTime??0,start=Math.max(0,Math.min(duration-.001,playhead)),id=Math.max(0,...cues.map(cue=>cue.id))+1;change({...historyRef.current.present,captions:[...cues,{id,start,end:Math.min(duration,start+2),text:"New caption"}]},"Add caption");}
  function jumpCut(direction:-1|1){const t=video.current?.currentTime??0,sorted=[...cuts].sort((a,b)=>a-b),point=direction===1?sorted.find(cut=>cut>t+.000001):sorted.reverse().find(cut=>cut<t-.000001);if(point!==undefined)seek(point);}
+ function removeCut(time:number){change({...historyRef.current.present,sceneMarkers:cuts.filter(c=>c!==time)},"Remove cut");}
  async function inspectEnd(){if(!file)return;const ticket=++seekRequest.current,sourceGeneration=generation.current;const point=await lastIncludedFrame(file,end).catch(()=>null);if(ticket===seekRequest.current&&sourceGeneration===generation.current)seek(Math.max(start,point??end-1/(media?.frameRate??30)));}
  const displayedSave=blocked?"Saved project kept unchanged":saveStatus.startsWith("Save failed")||saveStatus==="Saving…"?saveStatus:saved&&saved.id===identity?.id&&saved.revision===history.revision&&saved.output===result&&saved.includeCaptions===includeCaptions?"Saved":file&&media?"Unsaved changes":saveStatus;
  const sortedCuts=[...cuts].sort((a,b)=>a-b);
 
  return (
-  <section className="nle-frame" aria-label="Video editor" tabIndex={0} onKeyDown={event=>{if(event.target instanceof HTMLElement&&event.target.closest("input,textarea,select,video,button,a,summary"))return;if(busy||blocked)return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="z"){event.preventDefault();send({type:event.shiftKey?"redo":"undo"});}}}>
+  <section
+   className="nle-frame"
+   aria-label="Video editor"
+   tabIndex={0}
+   onKeyDown={event=>{
+    if(event.target instanceof HTMLElement&&event.target.closest("input,textarea,select,video,button,a,summary"))return;
+    if(busy||blocked)return;
+    const key=event.key.toLowerCase();
+    if((event.ctrlKey||event.metaKey)&&key==="z"){event.preventDefault();send({type:event.shiftKey?"redo":"undo"});return;}
+    if(!media)return;
+    if(event.code==="Space"){event.preventDefault();togglePlay();}
+    else if(key==="k"){event.preventDefault();video.current?.pause();}
+    else if(key==="j"){event.preventDefault();seek((video.current?.currentTime??currentTime)-5);}
+    else if(key==="l"){event.preventDefault();seek((video.current?.currentTime??currentTime)+5);}
+    else if(key==="i"){event.preventDefault();setInAtPlayhead();}
+    else if(key==="o"){event.preventDefault();setOutAtPlayhead();}
+    else if(key==="c"){event.preventDefault();splitAtPlayhead();}
+   }}
+  >
    <header className="nle-topbar">
     <div className="nle-topbar-left">
      <div className="nle-title-group">
@@ -161,8 +223,11 @@ export default function SimpleEditor(){
    <div className="nle-workspace">
     <div className="nle-upper">
      <nav className="nle-rail" aria-label="Editor tools">
-      <button type="button" className={sidebarTab==="scenes"?"nle-rail-btn active":"nle-rail-btn"} aria-label="Scenes" title="Scenes" onClick={()=>setSidebarTab("scenes")}>
+      <button type="button" className={sidebarTab==="scenes"?"nle-rail-btn active":"nle-rail-btn"} aria-label="Scenes & Cuts" title="Scenes & Cuts" onClick={()=>setSidebarTab("scenes")}>
        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="9" y1="5" x2="9" y2="19"/></svg>
+      </button>
+      <button type="button" className={sidebarTab==="effects"?"nle-rail-btn active":"nle-rail-btn"} aria-label="Effects & Color" title="Effects & Color" onClick={()=>setSidebarTab("effects")}>
+       <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
       </button>
       <button type="button" className={sidebarTab==="captions"?"nle-rail-btn active":"nle-rail-btn"} aria-label="Captions" title="Captions" onClick={()=>{setSidebarTab("captions");if(file)setIncludeCaptions(true);}}>
        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
@@ -176,13 +241,13 @@ export default function SimpleEditor(){
       {sidebarTab==="scenes"&&(
        <div className="nle-sidebar-pane">
         <div className="nle-sidebar-head">
-         <span>{file?"SCENES":"RECENT"}</span>
-         {file&&<button type="button" className="nle-mini-btn" disabled={busy||blocked||!media} onClick={()=>void detect()}>{edits.scenesDetected?"Rescan":"Detect"}</button>}
+         <span>{file?"SCENES & CUTS":"RECENT"}</span>
+         {file&&<button type="button" className="nle-mini-btn" disabled={busy||blocked||!media} onClick={()=>void detect()}>{edits.scenesDetected?"Rescan":"Auto-detect"}</button>}
         </div>
         <div className="nle-scene-list">
          {!file?(
           historyState==="loading"?<p className="nle-empty-note">Loading saved projects…</p>:
-          !projects.length?<p className="nle-empty-note">Drop a video in the preview stage to start. Saved drafts appear here.</p>:
+          !projects.length?<p className="nle-empty-note">Drop a video in the preview stage to start. Saved drafts show up here.</p>:
           projects.map(project=>(
            <div key={project.id} className="nle-recent-row">
             <button type="button" className="nle-recent-open" disabled={busy} onClick={()=>void openProject(project)}>
@@ -193,13 +258,16 @@ export default function SimpleEditor(){
            </div>
           ))
          ):!sortedCuts.length?(
-          <p className="nle-empty-note">No scene cuts yet. Click Detect to scan this clip.</p>
+          <p className="nle-empty-note">Press Split (C) anywhere on the timeline to add a cut, or click Auto-detect.</p>
          ):sortedCuts.map((t,idx)=>(
-          <button key={idx} type="button" className="nle-scene-row" onClick={()=>seek(t)}>
-           <span className="nle-scene-bar" aria-hidden="true"/>
-           <span className="nle-scene-name">SCENE_{String(idx+1).padStart(2,"0")}</span>
-           <span className="nle-scene-time">{formatTime(t,2)}</span>
-          </button>
+          <div key={idx} className="nle-scene-row-wrap">
+           <button type="button" className="nle-scene-row" onClick={()=>seek(t)}>
+            <span className="nle-scene-bar" aria-hidden="true"/>
+            <span className="nle-scene-name">SCENE_{String(idx+1).padStart(2,"0")}</span>
+            <span className="nle-scene-time">{formatTime(t,2)}</span>
+           </button>
+           <button type="button" className="nle-cue-del" aria-label={"Remove cut at "+formatTime(t,2)} onClick={()=>removeCut(t)}>×</button>
+          </div>
          ))}
         </div>
         {file&&(
@@ -214,6 +282,28 @@ export default function SimpleEditor(){
           </label>
          </div>
         )}
+       </div>
+      )}
+
+      {sidebarTab==="effects"&&(
+       <div className="nle-sidebar-pane">
+        <div className="nle-sidebar-head">
+         <span>EFFECTS &amp; COLOR</span>
+         {fxDirty&&<button type="button" className="nle-mini-btn" onClick={()=>setFx(DEFAULT_FX)}>Reset</button>}
+        </div>
+        <div className="nle-preset-grid">
+         {FX_PRESETS.map(p=>(
+          <button key={p.name} type="button" className="nle-mini-btn" onClick={()=>setFx(p.fx)}>{p.name}</button>
+         ))}
+        </div>
+        <div className="nle-fx-sliders">
+         <label><span>Brightness <b>{fx.brightness}%</b></span><input type="range" min={50} max={150} value={fx.brightness} onChange={e=>setFx(v=>({...v,brightness:+e.target.value}))}/></label>
+         <label><span>Contrast <b>{fx.contrast}%</b></span><input type="range" min={50} max={150} value={fx.contrast} onChange={e=>setFx(v=>({...v,contrast:+e.target.value}))}/></label>
+         <label><span>Saturation <b>{fx.saturate}%</b></span><input type="range" min={0} max={200} value={fx.saturate} onChange={e=>setFx(v=>({...v,saturate:+e.target.value}))}/></label>
+         <label><span>Warmth <b>{fx.warmth}%</b></span><input type="range" min={0} max={60} value={fx.warmth} onChange={e=>setFx(v=>({...v,warmth:+e.target.value}))}/></label>
+         <label><span>Blur <b>{fx.blur}px</b></span><input type="range" min={0} max={8} step={0.5} value={fx.blur} onChange={e=>setFx(v=>({...v,blur:+e.target.value}))}/></label>
+        </div>
+        <p className="nle-empty-note" style={{marginTop:"auto"}}>Live preview grading — applies right in the player while you edit.</p>
        </div>
       )}
 
@@ -249,14 +339,20 @@ export default function SimpleEditor(){
 
       {sidebarTab==="details"&&(
        <div className="nle-sidebar-pane">
-        <div className="nle-sidebar-head"><span>CLIP DETAILS</span></div>
+        <div className="nle-sidebar-head"><span>CLIP &amp; SHORTCUTS</span></div>
         <dl className="nle-meta-list">
          <div><dt>File</dt><dd>{file?file.name:"—"}</dd></div>
          <div><dt>Duration</dt><dd>{duration?formatTime(duration):"—"}</dd></div>
          <div><dt>Selected</dt><dd>{valid?formatTime(end-start):"—"}</dd></div>
-         <div><dt>Scenes</dt><dd>{cuts.length||"—"}</dd></div>
+         <div><dt>Cuts</dt><dd>{cuts.length||"—"}</dd></div>
          <div><dt>Captions</dt><dd>{cues.length||"None"}</dd></div>
         </dl>
+        <div className="nle-shortcuts">
+         <span><b>Space</b> Play / Pause</span>
+         <span><b>I / O</b> Set In / Out</span>
+         <span><b>C</b> Split at playhead</span>
+         <span><b>J / L</b> Jump ±5s</span>
+        </div>
         <div className="nle-options-stack">
          <label><input type="checkbox" checked={edits.includeSceneDetection} disabled={busy||blocked||!media} onChange={event=>change({...historyRef.current.present,includeSceneDetection:event.target.checked},"Change scene detection")}/><span>Auto-detect scene cuts</span></label>
          <label><input type="checkbox" checked={includeCaptions} disabled={busy||blocked||!media?.hasAudio} onChange={event=>setIncludeCaptions(event.target.checked)}/><span>Generate captions on export</span></label>
@@ -283,24 +379,38 @@ export default function SimpleEditor(){
        {!file?(
         <div className="nle-drop-empty">
          <p className="nle-drop-title">Drop a video to edit</p>
-         <p className="nle-drop-sub">MP4, MOV, WebM, or MKV · Stays on your device</p>
+         <p className="nle-drop-sub">MP4, MOV, WebM, or MKV · Trim, split, grade &amp; caption locally</p>
          <button type="button" className="nle-export-btn" disabled={busy} onClick={()=>fileInput.current?.click()}>Choose video</button>
         </div>
        ):(
-        <video key={sourceUrl} ref={video} aria-label="Video preview" src={sourceUrl??undefined} controls playsInline preload="metadata" className="nle-video"
+        <video
+         key={sourceUrl}
+         ref={video}
+         aria-label="Video preview"
+         src={sourceUrl??undefined}
+         controls
+         playsInline
+         preload="metadata"
+         className="nle-video"
+         style={fxStyle}
+         onPlay={()=>setIsPlaying(true)}
+         onPause={()=>{setIsPlaying(false);selection.current=false;}}
          onTimeUpdate={event=>{const element=event.currentTarget;setCurrentTime(element.currentTime);if(selection.current&&element.currentTime>=end){element.pause();selection.current=false;}}}
-         onPause={()=>{selection.current=false;}} onError={()=>{setError("This browser cannot preview the source codec. Your original source remains available.");}}>
+         onError={()=>{setError("This browser cannot preview the source codec. Your original source remains available.");}}
+        >
          {sourceCaptions&&<track key={sourceCaptions} src={sourceCaptions} kind="captions" srcLang="und" label="Edited captions" default/>}
         </video>
        )}
        <input ref={fileInput} aria-label="Source video file" type="file" tabIndex={-1} className="sr-only" disabled={busy} accept={ACCEPTED_TYPES.join(",")+",.mp4,.mov,.webm,.mkv"} onChange={event=>{pickFile(event.target.files?.[0]);event.currentTarget.value="";}}/>
       </div>
 
+      {/* Premiere-style Cutting & Transport Toolbar */}
       <div className="nle-transport">
        <div className="nle-transport-left">
-        <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={()=>seek(0)}>Start</button>
-        <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={()=>seek(start)}>In</button>
-        <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={()=>void inspectEnd()}>Out</button>
+        <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={togglePlay}>{isPlaying?"Pause":"Play"}</button>
+        <button type="button" className="nle-mini-btn" disabled={busy||!media||blocked} onClick={setInAtPlayhead} title="Set In point (I)">Set In</button>
+        <button type="button" className="nle-mini-btn" disabled={busy||!media||blocked} onClick={setOutAtPlayhead} title="Set Out point (O)">Set Out</button>
+        <button type="button" className="nle-mini-btn" disabled={busy||!media||blocked} onClick={splitAtPlayhead} title="Add cut at playhead (C)">Split</button>
         <button type="button" className="nle-mini-btn" disabled={busy||!valid} onClick={()=>{if(video.current){video.current.currentTime=start;selection.current=true;void video.current.play().catch(()=>setError("Press play on the video to preview the selection."));}}}>Preview cut</button>
        </div>
        <div className="nle-transport-right">
@@ -308,6 +418,7 @@ export default function SimpleEditor(){
          <button type="button" className="nle-mini-btn" disabled={busy||!history.past.length||blocked} onClick={()=>send({type:"undo"})}>Undo</button>
          <button type="button" className="nle-mini-btn" disabled={busy||!history.future.length||blocked} onClick={()=>send({type:"redo"})}>Redo</button>
         </>}
+        <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={()=>void inspectEnd()} title="Jump to end of selection">End</button>
         {result&&<a className="nle-export-link" href={result.url} download={result.name}>Download MP4 ↗</a>}
         {busy&&<button type="button" className="nle-mini-btn" onClick={cancel}>Cancel</button>}
        </div>
