@@ -1,0 +1,688 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { processLocally } from "@/lib/local-processing";
+import { probeMedia, type MediaMetadata } from "@/lib/media";
+import { outputSpec } from "@/lib/output-spec";
+
+type ClipFx = {
+  brightness: number;
+  contrast: number;
+  saturate: number;
+  warmth: number;
+  blur: number;
+  vignette: number;
+  zoom: number;
+  rotate: number;
+  flipX: boolean;
+};
+
+type Clip = {
+  id: string;
+  label: string;
+  sourceStart: number;
+  sourceEnd: number;
+  speed: number;
+  muted: boolean;
+  fx: ClipFx;
+};
+
+const DEFAULT_FX: ClipFx = {
+  brightness: 100,
+  contrast: 100,
+  saturate: 100,
+  warmth: 0,
+  blur: 0,
+  vignette: 0,
+  zoom: 100,
+  rotate: 0,
+  flipX: false,
+};
+
+const PRESETS: { name: string; fx: Partial<ClipFx> }[] = [
+  { name: "None", fx: { brightness: 100, contrast: 100, saturate: 100, warmth: 0, blur: 0, vignette: 0 } },
+  { name: "Cinema", fx: { brightness: 96, contrast: 118, saturate: 88, warmth: 10, vignette: 35 } },
+  { name: "Moody", fx: { brightness: 86, contrast: 126, saturate: 72, warmth: 0, vignette: 45 } },
+  { name: "B&W", fx: { brightness: 102, contrast: 124, saturate: 0, warmth: 0, vignette: 20 } },
+  { name: "Warm", fx: { brightness: 104, contrast: 108, saturate: 114, warmth: 28, vignette: 15 } },
+  { name: "Crisp", fx: { brightness: 103, contrast: 116, saturate: 118, warmth: 0, vignette: 0 } },
+];
+
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+
+function fmt(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) sec = 0;
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  const d = Math.floor((sec % 1) * 10);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${d}`;
+}
+
+function uid(): string {
+  return typeof crypto !== "undefined" && crypto.randomUUID
+    ? crypto.randomUUID()
+    : String(Math.random()).slice(2);
+}
+
+export default function CutmarkStudio() {
+  const [file, setFile] = useState<File | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [media, setMedia] = useState<MediaMetadata | null>(null);
+
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [past, setPast] = useState<Clip[][]>([]);
+  const [future, setFuture] = useState<Clip[][]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [playhead, setPlayhead] = useState(0); // timeline seconds
+  const [playing, setPlaying] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1);
+
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const clipCounter = useRef(1);
+
+  // Build timeline offsets for every clip.
+  const layout = useMemo(() => {
+    let cursor = 0;
+    const mapped = clips.map((c) => {
+      const length = Math.max(0.1, (c.sourceEnd - c.sourceStart) / c.speed);
+      const start = cursor;
+      const end = cursor + length;
+      cursor = end;
+      return { clip: c, start, end, length };
+    });
+    return { items: mapped, total: cursor };
+  }, [clips]);
+
+  const activeItem = useMemo(() => {
+    if (!layout.items.length) return null;
+    return (
+      layout.items.find((it) => playhead >= it.start && playhead < it.end) ??
+      layout.items[layout.items.length - 1]
+    );
+  }, [layout, playhead]);
+
+  const selectedClip = useMemo(
+    () => clips.find((c) => c.id === selectedId) ?? activeItem?.clip ?? null,
+    [clips, selectedId, activeItem]
+  );
+
+  // Cleanup object URLs
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  useEffect(() => () => { if (downloadUrl) URL.revokeObjectURL(downloadUrl); }, [downloadUrl]);
+
+  // History helper
+  const commit = useCallback((next: Clip[]) => {
+    setPast((p) => [...p.slice(-29), clips]);
+    setFuture([]);
+    setClips(next);
+  }, [clips]);
+
+  const undo = useCallback(() => {
+    if (!past.length) return;
+    const prev = past[past.length - 1];
+    setFuture((f) => [clips, ...f]);
+    setPast((p) => p.slice(0, -1));
+    setClips(prev);
+  }, [past, clips]);
+
+  const redo = useCallback(() => {
+    if (!future.length) return;
+    const next = future[0];
+    setPast((p) => [...p, clips]);
+    setFuture((f) => f.slice(1));
+    setClips(next);
+  }, [future, clips]);
+
+  // Load a video file
+  async function loadFile(f: File | undefined) {
+    if (!f) return;
+    if (!f.type.startsWith("video/") && !/\.(mp4|mov|webm|mkv)$/i.test(f.name)) {
+      setError("Pick an MP4, MOV, WebM, or MKV video.");
+      return;
+    }
+    setError("");
+    setStatus("Loading video…");
+    setDownloadUrl(null);
+    const nextUrl = URL.createObjectURL(f);
+    setFile(f);
+    setUrl(nextUrl);
+    setPlaying(false);
+    setPlayhead(0);
+    setPast([]);
+    setFuture([]);
+    clipCounter.current = 1;
+
+    try {
+      const info = await probeMedia(f);
+      setMedia(info);
+      const first: Clip = {
+        id: uid(),
+        label: "Clip 1",
+        sourceStart: 0,
+        sourceEnd: info.duration,
+        speed: 1,
+        muted: false,
+        fx: { ...DEFAULT_FX },
+      };
+      setClips([first]);
+      setSelectedId(first.id);
+      setStatus("");
+    } catch {
+      setError("Couldn't read that video in this browser.");
+      setStatus("");
+    }
+  }
+
+  // Seek to a timeline timestamp
+  const seekTimeline = useCallback(
+    (t: number) => {
+      const clamped = Math.max(0, Math.min(layout.total, t));
+      setPlayhead(clamped);
+      const item =
+        layout.items.find((it) => clamped >= it.start && clamped < it.end) ??
+        layout.items[layout.items.length - 1];
+      if (!item || !videoRef.current) return;
+      const srcTime = item.clip.sourceStart + (clamped - item.start) * item.clip.speed;
+      videoRef.current.currentTime = Math.max(
+        item.clip.sourceStart,
+        Math.min(item.clip.sourceEnd, srcTime)
+      );
+      videoRef.current.playbackRate = item.clip.speed;
+      videoRef.current.muted = item.clip.muted;
+      setSelectedId(item.clip.id);
+    },
+    [layout]
+  );
+
+  // Sync video element properties whenever active clip changes
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !activeItem) return;
+    v.playbackRate = activeItem.clip.speed;
+    v.muted = activeItem.clip.muted;
+  }, [activeItem]);
+
+  // Advance playhead across clip cuts seamlessly
+  function handleTimeUpdate() {
+    const v = videoRef.current;
+    if (!v || !activeItem) return;
+    const srcT = v.currentTime;
+    if (srcT >= activeItem.clip.sourceEnd - 0.04) {
+      const idx = layout.items.findIndex((it) => it.clip.id === activeItem.clip.id);
+      const next = layout.items[idx + 1];
+      if (next) {
+        v.currentTime = next.clip.sourceStart;
+        v.playbackRate = next.clip.speed;
+        v.muted = next.clip.muted;
+        setPlayhead(next.start);
+        setSelectedId(next.clip.id);
+      } else {
+        v.pause();
+        setPlaying(false);
+        setPlayhead(layout.total);
+      }
+      return;
+    }
+    const timelineT = activeItem.start + (srcT - activeItem.clip.sourceStart) / activeItem.clip.speed;
+    setPlayhead(Math.max(0, Math.min(layout.total, timelineT)));
+  }
+
+  function togglePlay() {
+    const v = videoRef.current;
+    if (!v || !layout.items.length) return;
+    if (v.paused) {
+      if (playhead >= layout.total - 0.05) seekTimeline(0);
+      void v.play().catch(() => setError("Click the video to start playback."));
+    } else {
+      v.pause();
+    }
+  }
+
+  // Split clip at playhead into two independent clips
+  const splitClip = useCallback(() => {
+    if (!activeItem) return;
+    const offset = playhead - activeItem.start;
+    if (offset < 0.2 || offset > activeItem.length - 0.2) {
+      setStatus("Move the playhead inside a clip to split it.");
+      return;
+    }
+    const cutSrc = activeItem.clip.sourceStart + offset * activeItem.clip.speed;
+    clipCounter.current += 1;
+    const left: Clip = { ...activeItem.clip, sourceEnd: cutSrc };
+    const right: Clip = {
+      ...activeItem.clip,
+      id: uid(),
+      label: `Clip ${clipCounter.current}`,
+      sourceStart: cutSrc,
+      fx: { ...activeItem.clip.fx },
+    };
+    const next = clips.flatMap((c) => (c.id === activeItem.clip.id ? [left, right] : [c]));
+    commit(next);
+    setSelectedId(right.id);
+    setStatus(`Split into ${left.label} and ${right.label}.`);
+  }, [activeItem, playhead, clips, commit]);
+
+  // Delete selected clip
+  const deleteClip = useCallback(() => {
+    if (!selectedClip || clips.length <= 1) {
+      setStatus("Can't delete the last clip.");
+      return;
+    }
+    const idx = clips.findIndex((c) => c.id === selectedClip.id);
+    const next = clips.filter((c) => c.id !== selectedClip.id);
+    commit(next);
+    const fallback = next[Math.max(0, idx - 1)] ?? next[0];
+    setSelectedId(fallback?.id ?? null);
+    setStatus(`Removed ${selectedClip.label}.`);
+  }, [selectedClip, clips, commit]);
+
+  // Update selected clip effect or property
+  function updateClip(patch: Partial<Clip>) {
+    if (!selectedClip) return;
+    setClips((prev) => prev.map((c) => (c.id === selectedClip.id ? { ...c, ...patch } : c)));
+  }
+
+  function updateFx(patch: Partial<ClipFx>) {
+    if (!selectedClip) return;
+    setClips((prev) =>
+      prev.map((c) =>
+        c.id === selectedClip.id ? { ...c, fx: { ...c.fx, ...patch } } : c
+      )
+    );
+  }
+
+  function applyFxToAll() {
+    if (!selectedClip) return;
+    const copy = { ...selectedClip.fx };
+    commit(clips.map((c) => ({ ...c, fx: { ...copy } })));
+    setStatus("Applied look & effects to all clips.");
+  }
+
+  // Export using Cutmark's local processor
+  async function exportVideo() {
+    if (!file || !media || !clips.length) return;
+    setExporting(true);
+    setError("");
+    setStatus("Exporting video…");
+    try {
+      const ranges = clips.map((c) => ({
+        id: c.id,
+        sourceId: "source",
+        start: c.sourceStart,
+        end: c.sourceEnd,
+      }));
+      const spec = outputSpec(media.width, media.height, media.hasAudio);
+      const out = await processLocally(
+        file,
+        ranges[0].start,
+        ranges[ranges.length - 1].end,
+        (_phase, _st, msg) => setStatus(msg),
+        { sourceDuration: media.duration, sceneDetection: false, captions: false, ranges, outputSpec: spec }
+      );
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      const dl = URL.createObjectURL(out.video);
+      setDownloadUrl(dl);
+      setStatus("Ready — click Download.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Export failed.");
+      setStatus("");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo(); else undo();
+        return;
+      }
+      if (!file) return;
+      if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+      else if (e.key.toLowerCase() === "c") { e.preventDefault(); splitClip(); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteClip(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); seekTimeline(playhead - 1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); seekTimeline(playhead + 1); }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // Live video style from active clip
+  const activeFx = activeItem?.clip.fx ?? DEFAULT_FX;
+  const videoStyle: CSSProperties = {
+    filter: `brightness(${activeFx.brightness}%) contrast(${activeFx.contrast}%) saturate(${activeFx.saturate}%) sepia(${activeFx.warmth}%) blur(${activeFx.blur}px)`,
+    transform: `scale(${activeFx.zoom / 100}) rotate(${activeFx.rotate}deg) scaleX(${activeFx.flipX ? -1 : 1})`,
+  };
+  const vignetteStyle: CSSProperties = {
+    background: `radial-gradient(circle, transparent 48%, rgba(0,0,0,${activeFx.vignette / 100}) 100%)`,
+  };
+
+  // Ruler ticks
+  const ticks = useMemo(() => {
+    const total = Math.max(1, layout.total);
+    const step = total > 180 ? 30 : total > 60 ? 10 : total > 20 ? 5 : 2;
+    const arr: number[] = [];
+    for (let t = 0; t <= total; t += step) arr.push(t);
+    return arr;
+  }, [layout.total]);
+
+  const activeName = file?.name ?? "No video loaded";
+
+  return (
+    <div className="studio-root">
+      {/* Top Header */}
+      <header className="studio-topbar">
+        <div className="studio-brand">
+          <a href="/">Cutmark</a>
+          <span className="studio-filename">{activeName}</span>
+        </div>
+
+        <div className="studio-clock">
+          {fmt(playhead)} <span>/ {fmt(layout.total)}</span>
+        </div>
+
+        <div className="studio-topbar-actions">
+          <button type="button" className="s-btn" onClick={() => inputRef.current?.click()}>
+            {file ? "Replace" : "Import"}
+          </button>
+          {downloadUrl ? (
+            <a className="s-btn primary" href={downloadUrl} download={`cutmark-${file?.name ?? "export.mp4"}`}>
+              Download MP4
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="s-btn primary"
+              disabled={!file || exporting || !clips.length}
+              onClick={() => void exportVideo()}
+            >
+              {exporting ? "Exporting…" : "Export"}
+            </button>
+          )}
+          <input
+            ref={inputRef}
+            type="file"
+            accept="video/*,.mp4,.mov,.webm,.mkv"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              void loadFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
+      </header>
+
+      {/* Monitor + Inspector */}
+      <main className="studio-middle">
+        <section
+          className={`studio-monitor${dragging ? " dragging" : ""}`}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            void loadFile(e.dataTransfer.files[0]);
+          }}
+        >
+          {!url ? (
+            <div className="monitor-empty">
+              <h1>Drop a video to start editing</h1>
+              <p>Split into clips, cut out what you don&apos;t want, tweak color &amp; speed, and export — all in your browser.</p>
+              <button type="button" className="s-btn primary" onClick={() => inputRef.current?.click()}>
+                Choose video
+              </button>
+            </div>
+          ) : (
+            <div className="monitor-frame">
+              <video
+                ref={videoRef}
+                src={url}
+                playsInline
+                className="monitor-video"
+                style={videoStyle}
+                onClick={togglePlay}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                onTimeUpdate={handleTimeUpdate}
+              />
+              {activeFx.vignette > 0 && <div className="monitor-vignette" style={vignetteStyle} />}
+            </div>
+          )}
+
+          {(error || status) && (
+            <div className={`monitor-toast${error ? " error" : ""}`}>{error || status}</div>
+          )}
+        </section>
+
+        {/* Inspector */}
+        <aside className="studio-inspector">
+          {!selectedClip ? (
+            <p className="insp-empty">Load a video to adjust color, effects, speed, and framing.</p>
+          ) : (
+            <>
+              <div className="insp-section">
+                <div className="insp-head">
+                  <span className="insp-label">{selectedClip.label} · Looks</span>
+                  <button
+                    type="button"
+                    className="insp-reset"
+                    onClick={() => updateFx(DEFAULT_FX)}
+                  >
+                    Reset
+                  </button>
+                </div>
+                <div className="insp-presets">
+                  {PRESETS.map((p) => (
+                    <button
+                      key={p.name}
+                      type="button"
+                      className="s-btn"
+                      onClick={() => updateFx(p.fx)}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+                {clips.length > 1 && (
+                  <button type="button" className="s-btn" onClick={applyFxToAll}>
+                    Apply look to all clips
+                  </button>
+                )}
+              </div>
+
+              <div className="insp-section">
+                <span className="insp-label">Color &amp; Effects</span>
+                <label className="insp-slider">
+                  <span>Brightness <b>{selectedClip.fx.brightness}%</b></span>
+                  <input type="range" min={50} max={150} value={selectedClip.fx.brightness} onChange={(e) => updateFx({ brightness: +e.target.value })} />
+                </label>
+                <label className="insp-slider">
+                  <span>Contrast <b>{selectedClip.fx.contrast}%</b></span>
+                  <input type="range" min={50} max={150} value={selectedClip.fx.contrast} onChange={(e) => updateFx({ contrast: +e.target.value })} />
+                </label>
+                <label className="insp-slider">
+                  <span>Saturation <b>{selectedClip.fx.saturate}%</b></span>
+                  <input type="range" min={0} max={200} value={selectedClip.fx.saturate} onChange={(e) => updateFx({ saturate: +e.target.value })} />
+                </label>
+                <label className="insp-slider">
+                  <span>Warmth <b>{selectedClip.fx.warmth}%</b></span>
+                  <input type="range" min={0} max={60} value={selectedClip.fx.warmth} onChange={(e) => updateFx({ warmth: +e.target.value })} />
+                </label>
+                <label className="insp-slider">
+                  <span>Blur <b>{selectedClip.fx.blur}px</b></span>
+                  <input type="range" min={0} max={10} step={0.5} value={selectedClip.fx.blur} onChange={(e) => updateFx({ blur: +e.target.value })} />
+                </label>
+                <label className="insp-slider">
+                  <span>Vignette <b>{selectedClip.fx.vignette}%</b></span>
+                  <input type="range" min={0} max={85} value={selectedClip.fx.vignette} onChange={(e) => updateFx({ vignette: +e.target.value })} />
+                </label>
+              </div>
+
+              <div className="insp-section">
+                <span className="insp-label">Transform</span>
+                <label className="insp-slider">
+                  <span>Zoom <b>{selectedClip.fx.zoom}%</b></span>
+                  <input type="range" min={100} max={180} value={selectedClip.fx.zoom} onChange={(e) => updateFx({ zoom: +e.target.value })} />
+                </label>
+                <div className="insp-row">
+                  <button
+                    type="button"
+                    className="s-btn"
+                    onClick={() => updateFx({ rotate: (selectedClip.fx.rotate + 90) % 360 })}
+                  >
+                    Rotate {selectedClip.fx.rotate}°
+                  </button>
+                  <button
+                    type="button"
+                    className={`s-btn${selectedClip.fx.flipX ? " active" : ""}`}
+                    onClick={() => updateFx({ flipX: !selectedClip.fx.flipX })}
+                  >
+                    Flip
+                  </button>
+                </div>
+              </div>
+
+              <div className="insp-section">
+                <div className="insp-head">
+                  <span className="insp-label">Speed &amp; Audio</span>
+                  <button
+                    type="button"
+                    className={`s-btn${selectedClip.muted ? " active" : ""}`}
+                    onClick={() => updateClip({ muted: !selectedClip.muted })}
+                  >
+                    {selectedClip.muted ? "Muted" : "Audio on"}
+                  </button>
+                </div>
+                <div className="insp-row">
+                  {SPEEDS.map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      className={`s-btn${selectedClip.speed === sp ? " active" : ""}`}
+                      onClick={() => updateClip({ speed: sp })}
+                    >
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </aside>
+      </main>
+
+      {/* Bottom Timeline */}
+      <footer className="studio-timeline">
+        <div className="tl-toolbar">
+          <div className="tl-group">
+            <button type="button" className="s-btn" disabled={!clips.length} onClick={() => seekTimeline(0)}>
+              Start
+            </button>
+            <button type="button" className="s-btn primary" disabled={!clips.length} onClick={togglePlay}>
+              {playing ? "Pause" : "Play"}
+            </button>
+            <button type="button" className="s-btn" disabled={!clips.length} onClick={splitClip}>
+              Split
+            </button>
+            <button type="button" className="s-btn danger" disabled={clips.length <= 1 || !selectedClip} onClick={deleteClip}>
+              Delete clip
+            </button>
+            <button type="button" className="s-btn" disabled={!past.length} onClick={undo}>
+              Undo
+            </button>
+            <button type="button" className="s-btn" disabled={!future.length} onClick={redo}>
+              Redo
+            </button>
+          </div>
+
+          <span className="tl-hint">Space play · C split · Del remove · Click timeline to jump</span>
+
+          <div className="tl-group">
+            <button type="button" className="s-btn" onClick={() => setZoomScale((z) => Math.max(1, +(z - 0.5).toFixed(1)))}>
+              −
+            </button>
+            <span className="tl-hint">{zoomScale}×</span>
+            <button type="button" className="s-btn" onClick={() => setZoomScale((z) => Math.min(4, +(z + 0.5).toFixed(1)))}>
+              +
+            </button>
+          </div>
+        </div>
+
+        <div className="tl-scroll">
+          <div className="tl-track-area" style={{ width: `${zoomScale * 100}%` }}>
+            {/* Ruler */}
+            <div
+              className="tl-ruler"
+              onClick={(e) => {
+                if (!layout.total) return;
+                const box = e.currentTarget.getBoundingClientRect();
+                const ratio = (e.clientX - box.left) / box.width;
+                seekTimeline(ratio * layout.total);
+              }}
+            >
+              {ticks.map((t) => (
+                <span
+                  key={t}
+                  className="tl-tick"
+                  style={{ left: `${layout.total ? (t / layout.total) * 100 : 0}%` }}
+                >
+                  {fmt(t)}
+                </span>
+              ))}
+            </div>
+
+            {/* Clips Lane */}
+            <div className="tl-lane">
+              {!layout.items.length ? (
+                <div className="tl-empty-lane">Your clips will appear here after you import a video</div>
+              ) : (
+                layout.items.map(({ clip, start, length }) => {
+                  const pct = layout.total ? (length / layout.total) * 100 : 100;
+                  const isSelected = selectedClip?.id === clip.id;
+                  return (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      className={`tl-clip${isSelected ? " selected" : ""}`}
+                      style={{ flexBasis: `${pct}%`, flexGrow: 0, flexShrink: 0 }}
+                      onClick={() => {
+                        setSelectedId(clip.id);
+                        seekTimeline(start);
+                      }}
+                    >
+                      <span className="tl-clip-name">{clip.label}</span>
+                      <span className="tl-clip-meta">
+                        {length.toFixed(1)}s{clip.speed !== 1 ? ` · ${clip.speed}×` : ""}{clip.muted ? " · muted" : ""}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Playhead */}
+            {layout.total > 0 && (
+              <div
+                className="tl-playhead"
+                style={{ left: `${Math.max(0, Math.min(100, (playhead / layout.total) * 100))}%` }}
+              />
+            )}
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
