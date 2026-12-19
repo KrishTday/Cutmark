@@ -19,6 +19,8 @@ import {projectEditedAt,recentProjects as sortedProjects} from "@/lib/home-proje
 const empty=():EditDecisions=>({ranges:[],captions:[],sceneMarkers:[],scenesDetected:false,includeSceneDetection:false});
 type Output={start:number;end:number;blob:Blob;url:string;revision:number;id:string;duration:number;vtt:string|null;name:string;metadata?:MediaMetadata;settings:NonNullable<SavedProject["exportSettings"]>};
 type Work="checking"|"opening"|"cuts"|"captions"|"processing"|"backup"|null;
+type SidebarTab="scenes"|"captions"|"details";
+
 export default function SimpleEditor(){
  const [file,setFile]=useState<File|null>(null),[sourceUrl,setSourceUrl]=useState<string|null>(null),[media,setMedia]=useState<MediaMetadata|null>(null);
  const [identity,setIdentity]=useState<{id:string;createdAt:number;original:boolean}|null>(null),[loaded,setLoaded]=useState<SavedProject|null>(null);
@@ -27,6 +29,7 @@ export default function SimpleEditor(){
  const [includeCaptions,setIncludeCaptions]=useState(false),[snap,setSnap]=useState(false),[currentTime,setCurrentTime]=useState(0);
  const [projects,setProjects]=useState<SavedProjectSummary[]>([]),[historyState,setHistoryState]=useState<"loading"|"ready"|"failed">("loading"),[historyMessage,setHistoryMessage]=useState("");
  const [saveStatus,setSaveStatus]=useState(""),[saved,setSaved]=useState<{id:string;revision:number;output:Output|null;includeCaptions:boolean}|null>(null),[saveAttempt,setSaveAttempt]=useState(0);
+ const [sidebarTab,setSidebarTab]=useState<SidebarTab>("scenes");
  const video=useRef<HTMLVideoElement>(null),selection=useRef(false),seekRequest=useRef(0),mounted=useRef(true),generation=useRef(0),activeId=useRef<string|null>(null);
  const operation=useRef<AbortController|null>(null),saveQueue=useRef<Promise<void>>(Promise.resolve()),persistRef=useRef<()=>Promise<void>>(async()=>{});
  const busy=work!==null,blocked=Boolean(loaded&&usesExtendedTools(loaded)),edits=history.present,range=edits.ranges[0],start=range?.start??0,end=range?.end??0,duration=media?.duration??0;
@@ -68,9 +71,8 @@ export default function SimpleEditor(){
  function seek(time:number){seekRequest.current++;selection.current=false;if(video.current)video.current.currentTime=Math.max(0,Math.min(duration,time));}
  async function openFile(selected:File,original=true){
   const job=begin("checking"),id=crypto.randomUUID();activeId.current=id;seekRequest.current++;selection.current=false;
-  // Called only by upload/copy events; project creation time is not computed during rendering.
   // eslint-disable-next-line react-hooks/purity
-  setLoaded(null);setIdentity({id,createdAt:Date.now(),original});setFile(selected);setSourceUrl(URL.createObjectURL(selected));setMedia(null);setResult(null);setSaved(null);setCurrentTime(0);setIncludeCaptions(false);setSnap(false);send({type:"reset",value:empty()});setMessage("Checking the video…");setHistoryMessage("");
+  setLoaded(null);setIdentity({id,createdAt:Date.now(),original});setFile(selected);setSourceUrl(URL.createObjectURL(selected));setMedia(null);setResult(null);setSaved(null);setCurrentTime(0);setIncludeCaptions(false);setSnap(false);setSidebarTab("scenes");send({type:"reset",value:empty()});setMessage("Checking the video…");setHistoryMessage("");
   try{const info=await probeMedia(selected,job.controller.signal);if(!current(job))return;setMedia(info);send({type:"reset",value:{...empty(),ranges:[{id:crypto.randomUUID(),sourceId:id,start:0,end:info.duration}]}});setMessage("");}
   catch(error){if(current(job))setError(error instanceof Error?error.message:"This video could not be read.");}
   finally{finish(job);}
@@ -128,29 +130,180 @@ export default function SimpleEditor(){
  function addCue(){const playhead=video.current?.currentTime??0,start=Math.max(0,Math.min(duration-.001,playhead)),id=Math.max(0,...cues.map(cue=>cue.id))+1;change({...historyRef.current.present,captions:[...cues,{id,start,end:Math.min(duration,start+2),text:"New caption"}]},"Add caption");}
  function jumpCut(direction:-1|1){const t=video.current?.currentTime??0,sorted=[...cuts].sort((a,b)=>a-b),point=direction===1?sorted.find(cut=>cut>t+.000001):sorted.reverse().find(cut=>cut<t-.000001);if(point!==undefined)seek(point);}
  async function inspectEnd(){if(!file)return;const ticket=++seekRequest.current,sourceGeneration=generation.current;const point=await lastIncludedFrame(file,end).catch(()=>null);if(ticket===seekRequest.current&&sourceGeneration===generation.current)seek(Math.max(start,point??end-1/(media?.frameRate??30)));}
- const displayedSave=blocked?"Saved project kept unchanged":saveStatus.startsWith("Save failed")||saveStatus==="Saving…"?saveStatus:saved&&saved.id===identity?.id&&saved.revision===history.revision&&saved.output===result&&saved.includeCaptions===includeCaptions?"Saved in this browser":file&&media?"Changes waiting to save…":saveStatus;
- return <section className="basic-editor" aria-label="Video editor" tabIndex={0} onKeyDown={event=>{if(event.target instanceof HTMLElement&&event.target.closest("input,textarea,select,video,button,a,summary"))return;if(busy||blocked)return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="z"){event.preventDefault();send({type:event.shiftKey?"redo":"undo"});}}}>
-  <header className="basic-editor-header"><div><h2>{file?loaded?.title??file.name:"New project"}</h2><p role="status">{file?displayedSave:"Import a video to begin"}</p></div>{file&&<button type="button" className="basic-button" disabled={busy} onClick={()=>void newVideo()}>New video</button>}</header>
-  {!file?<><UploadZone disabled={busy} onFileSelected={source=>void openFile(source)}/>
-   {(message||error)&&<p className="basic-message" role={error?"alert":"status"}>{error||message}</p>}{busy&&<button type="button" className="basic-button" onClick={cancel}>Cancel</button>}
-   <section className="basic-recent" aria-label="Recent projects"><h2>Recent projects</h2><p>Saved in this browser. Keep a separate copy of your source and exports.</p>
-    {historyState==="loading"?<p role="status">Loading saved projects…</p>:historyState==="failed"?<div role="alert"><p>{historyMessage}</p><button type="button" className="basic-button" onClick={()=>void refresh()}>Retry saved projects</button></div>:!projects.length?<p>Your saved projects will appear here.</p>:<ul>{projects.map(project=><li key={project.id}><div><strong>{project.title??project.fileName}</strong><span>{projectEditedAt(project)?new Date(projectEditedAt(project)).toLocaleDateString():"Saved project"}</span></div><button type="button" className="basic-button" disabled={busy} aria-label={"Open project: "+(project.title??project.fileName)} onClick={()=>void openProject(project)}>Open project</button><button type="button" className="basic-text-button" disabled={busy} aria-label={"Delete project: "+(project.title??project.fileName)} onClick={async()=>{if(!window.confirm("Delete this project from this browser? Your original file on disk is not deleted."))return;try{await deleteSavedProject(project.id);await refresh();}catch(error){setHistoryMessage(error instanceof Error?error.message:"Deletion failed.");setHistoryState("failed");}}}>Delete</button></li>)}</ul>}
-   </section></>:<div className="basic-editor-grid"><div className="basic-edit-column">
-    {blocked&&<section className="basic-preserved" role="status"><h3>This project is kept unchanged.</h3><p>It uses tools outside the original editor. Start a separate simple edit from its stored source, or download a full backup of the saved decisions.</p><div><button type="button" className="basic-button" disabled={busy} onClick={()=>void openFile(file,identity?.original??true)}>Start a simple copy</button><button type="button" className="basic-button" disabled={busy} onClick={()=>void backup()}>Download full project backup</button></div></section>}
-    <video key={sourceUrl} ref={video} aria-label="Video preview" src={sourceUrl??undefined} controls playsInline preload="metadata" className="basic-video"
-     onTimeUpdate={event=>{const element=event.currentTarget;setCurrentTime(element.currentTime);if(selection.current&&element.currentTime>=end){element.pause();selection.current=false;}}}
-     onPause={()=>{selection.current=false;}} onError={()=>{setError("This browser cannot preview the source codec. Your original source remains available.");}}>
-     {sourceCaptions&&<track key={sourceCaptions} src={sourceCaptions} kind="captions" srcLang="und" label="Edited captions" default/>}
-    </video>
-    <div className="basic-preview-actions"><button type="button" className="basic-button" disabled={busy||!media} onClick={()=>seek(0)}>Start</button><button type="button" className="basic-button" disabled={busy||!media} onClick={()=>seek(start)}>Left cut</button><button type="button" className="basic-button" disabled={busy||!media} onClick={()=>void inspectEnd()}>Right cut</button><button type="button" className="basic-button" disabled={busy||!valid} onClick={()=>{if(video.current){video.current.currentTime=start;selection.current=true;void video.current.play().catch(()=>setError("Press play on the video to preview the selection."));}}}>Preview selection</button><span className="basic-mono">{formatTime(currentTime)}</span></div>
-    <SimpleTimeline key={identity?.id} duration={duration} start={start} end={end} currentTime={currentTime} videoRef={video} frameRate={media?.frameRate??null} cuts={cuts} snap={snap} disabled={busy||blocked||!media} onChange={changeRange} onSeek={seek}/>
-    <div className="basic-cuts"><button type="button" className="basic-button" disabled={busy||blocked||!media} onClick={()=>void detect()}>{edits.scenesDetected?"Rescan cuts":"Detect cuts"}</button><button type="button" className="basic-button" aria-label="Jump to previous scene cut" disabled={busy||!cuts.length} onClick={()=>jumpCut(-1)}>← Cut</button><button type="button" className="basic-button" aria-label="Jump to next scene cut" disabled={busy||!cuts.length} onClick={()=>jumpCut(1)}>Cut →</button><label><input type="checkbox" checked={snap} disabled={busy||!cuts.length} onChange={event=>setSnap(event.target.checked)}/>Snap to cuts</label><span>{cuts.length?cuts.length+" likely scene changes":""}</span></div>
-    <section className="basic-processing" aria-label="Optional processing"><div className="basic-section-heading"><h2>Optional processing</h2><p>Off by default</p></div><div className="basic-options"><label><input type="checkbox" checked={edits.includeSceneDetection} disabled={busy||blocked||!media} onChange={event=>change({...historyRef.current.present,includeSceneDetection:event.target.checked},"Change scene detection")}/><span><strong>Detect scene changes</strong><small>Find likely cuts in the source video.</small></span></label><label><input type="checkbox" checked={includeCaptions} disabled={busy||blocked||!media?.hasAudio} onChange={event=>setIncludeCaptions(event.target.checked)}/><span><strong>Generate captions</strong><small>English speech, processed on this device.</small></span></label></div><p>{media&&!media.hasAudio?"This video has no audio track. Trimming and export still work.":"The English speech model downloads on first use. Caption edits are kept on later exports."}</p></section>
-    <div className="basic-export"><button type="button" className="basic-primary" disabled={busy||blocked||!valid} onClick={()=>void processVideo()}>{work==="processing"?"Processing…":"Process video"}</button>{result&&<a className="basic-button" href={result.url} download={result.name}>MP4</a>}{!blocked&&outputCues.length>0&&<a className="basic-button" href={"data:application/x-subrip;charset=utf-8,"+encodeURIComponent(serializeSubRip(outputCues))} download={projectFileStem(file.name.replace(/\.[^.]+$/,""))+"-captions.srt"}>Subtitles (.srt)</a>}{busy&&<button type="button" className="basic-button" onClick={cancel}>Cancel</button>}{(history.past.length>0||history.future.length>0)&&<div className="basic-undo"><button type="button" className="basic-text-button" disabled={busy||!history.past.length||blocked} onClick={()=>send({type:"undo"})}>Undo</button><button type="button" className="basic-text-button" disabled={busy||!history.future.length||blocked} onClick={()=>send({type:"redo"})}>Redo</button></div>}</div>
-    {(message||error)&&<p className={"basic-message"+(error?" is-error":"")} role={error?"alert":"status"}>{error||message}</p>}
-    {saveStatus.startsWith("Save failed")&&<div className="basic-message" role="alert"><p>{historyMessage||"Browser storage could not save your work. Keep this tab open and download your source and export."}</p><button type="button" className="basic-button" onClick={()=>setSaveAttempt(value=>value+1)}>Retry save</button></div>}
-    {result&&<details className="basic-output-review"><summary>Review exported video{result.revision!==history.revision?" · earlier export":""}</summary><video src={result.url} controls preload="metadata" aria-label="Exported video" className="basic-video">{result.vtt&&<track src={"data:text/vtt;charset=utf-8,"+encodeURIComponent(result.vtt)} kind="captions" srcLang="und" label="Export captions" default/>}</video></details>}
-    {!blocked&&(cues.length>0||includeCaptions)&&<section className="basic-captions" aria-label="Caption editor"><div className="basic-section-heading"><h2>Captions</h2><button type="button" className="basic-button" disabled={busy||!media} onClick={addCue}>Add caption</button></div><p>Edit the words and source times below. Captions download as subtitle files; they are not burned into the MP4.</p>{!cues.length?<p>Process the video to generate captions, or add one yourself.</p>:<><div className="basic-caption-list">{cues.map(cue=><article key={cue.id} aria-label={"Caption "+cue.id}><div className="basic-cue-heading"><button type="button" className="basic-text-button basic-mono" onClick={()=>seek(cue.start)}>{formatTime(cue.start,2)}</button><button type="button" className="basic-text-button" aria-label={"Remove caption "+cue.id} disabled={busy} onClick={()=>change({...historyRef.current.present,captions:cues.filter(item=>item.id!==cue.id)},"Remove caption")}>Remove</button></div><textarea aria-label={"Caption "+cue.id+" text"} value={cue.text} disabled={busy} onChange={event=>patchCue(cue.id,{text:event.target.value},true)} rows={2}/><div className="basic-times"><label>In<TimeField value={cue.start} label={"Caption "+cue.id+" start time"} disabled={busy} validate={value=>validateRange(value,cue.end,duration)??(isSubtitleInterval(value,cue.end)?null:"Keep at least one millisecond between caption times.")} onCommit={value=>patchCue(cue.id,{start:value})}/></label><label>Out<TimeField value={cue.end} label={"Caption "+cue.id+" end time"} disabled={busy} validate={value=>validateRange(cue.start,value,duration)??(isSubtitleInterval(cue.start,value)?null:"Keep at least one millisecond between caption times.")} onCommit={value=>patchCue(cue.id,{end:value})}/></label></div></article>)}</div><button type="button" className="basic-button" disabled={busy||!media?.hasAudio} onClick={()=>void regenerate()}>Regenerate captions</button></>}</section>}
-   </div><aside className="basic-details" aria-label="Clip details"><h2>Clip details</h2><dl><div><dt>File</dt><dd>{file.name}</dd></div><div><dt>Duration</dt><dd>{duration?formatTime(duration):"Checking…"}</dd></div><div><dt>Selected</dt><dd>{valid?formatTime(end-start):"—"}</dd></div><div><dt>Scene changes</dt><dd>{cuts.length||"—"}</dd></div><div><dt>Captions</dt><dd>{cues.length||"Not generated"}</dd></div></dl><h3>Local processing</h3><p>Your video stays on this device. The speech model downloads from Hugging Face on first use.</p><a href={sourceUrl??undefined} download={file.name}>{identity?.original?"Download original source":"Download saved source"}</a>{media?.hdr&&<p>This source has HDR or wide-color metadata. Only an unchanged full-source export is supported.</p>}</aside></div>}
- </section>;
+ const displayedSave=blocked?"Saved project kept unchanged":saveStatus.startsWith("Save failed")||saveStatus==="Saving…"?saveStatus:saved&&saved.id===identity?.id&&saved.revision===history.revision&&saved.output===result&&saved.includeCaptions===includeCaptions?"Saved":file&&media?"Unsaved changes":saveStatus;
+
+ const sortedCuts=[...cuts].sort((a,b)=>a-b);
+
+ return (
+  <section className="nle-frame" aria-label="Video editor" tabIndex={0} onKeyDown={event=>{if(event.target instanceof HTMLElement&&event.target.closest("input,textarea,select,video,button,a,summary"))return;if(busy||blocked)return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="z"){event.preventDefault();send({type:event.shiftKey?"redo":"undo"});}}}>
+   {/* Window Top Bar */}
+   <header className="nle-topbar">
+    <div className="nle-topbar-left">
+     <div className="nle-dots" aria-hidden="true"><span/><span/><span/></div>
+     <div className="nle-title-group">
+      <h2>{file?loaded?.title??file.name:"New project"}</h2>
+      <span className="nle-save-pill" role="status">{file?displayedSave:"Drop a video to start"}</span>
+     </div>
+    </div>
+
+    <div className="nle-timecode">{formatTime(currentTime)}</div>
+
+    <div className="nle-topbar-right">
+     {file&&<button type="button" className="nle-ghost-btn" disabled={busy} onClick={()=>void newVideo()}>New</button>}
+     {file&&<button type="button" className="nle-export-btn" disabled={busy||blocked||!valid} onClick={()=>void processVideo()}>{work==="processing"?"Exporting…":"Export"}</button>}
+    </div>
+   </header>
+
+   {!file?(
+    <div className="nle-empty-shell">
+     <UploadZone disabled={busy} onFileSelected={source=>void openFile(source)}/>
+     {(message||error)&&<p className={"basic-message"+(error?" is-error":"")} role={error?"alert":"status"}>{error||message}</p>}
+     {busy&&<button type="button" className="nle-ghost-btn" onClick={cancel}>Cancel</button>}
+     <section className="basic-recent" aria-label="Recent projects">
+      <h2>Recent projects</h2>
+      <p>Saved locally in this browser. Keep a separate copy of your source and exports.</p>
+      {historyState==="loading"?<p role="status">Loading saved projects…</p>:historyState==="failed"?<div role="alert"><p>{historyMessage}</p><button type="button" className="basic-button" onClick={()=>void refresh()}>Retry saved projects</button></div>:!projects.length?<p>Your saved projects will appear here.</p>:<ul>{projects.map(project=><li key={project.id}><div><strong>{project.title??project.fileName}</strong><span>{projectEditedAt(project)?new Date(projectEditedAt(project)).toLocaleDateString():"Saved project"}</span></div><button type="button" className="basic-button" disabled={busy} aria-label={"Open project: "+(project.title??project.fileName)} onClick={()=>void openProject(project)}>Open</button><button type="button" className="basic-text-button" disabled={busy} aria-label={"Delete project: "+(project.title??project.fileName)} onClick={async()=>{if(!window.confirm("Delete this project from this browser? Your original file on disk is not deleted."))return;try{await deleteSavedProject(project.id);await refresh();}catch(error){setHistoryMessage(error instanceof Error?error.message:"Deletion failed.");setHistoryState("failed");}}}>Delete</button></li>)}</ul>}
+     </section>
+    </div>
+   ):(
+    <div className="nle-workspace">
+     {/* Upper Studio Row */}
+     <div className="nle-upper">
+      {/* Left Icon Rail */}
+      <nav className="nle-rail" aria-label="Editor tools">
+       <button type="button" className={sidebarTab==="scenes"?"nle-rail-btn active":"nle-rail-btn"} aria-label="Scenes" title="Scenes" onClick={()=>setSidebarTab("scenes")}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="9" y1="5" x2="9" y2="19"/></svg>
+       </button>
+       <button type="button" className={sidebarTab==="captions"?"nle-rail-btn active":"nle-rail-btn"} aria-label="Captions" title="Captions" onClick={()=>{setSidebarTab("captions");setIncludeCaptions(true);}}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+       </button>
+       <button type="button" className={sidebarTab==="details"?"nle-rail-btn active":"nle-rail-btn"} aria-label="Details" title="Clip details & settings" onClick={()=>setSidebarTab("details")}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+       </button>
+      </nav>
+
+      {/* Left Sidebar Panel */}
+      <aside className="nle-sidebar" aria-label="Workspace inspector">
+       {sidebarTab==="scenes"&&(
+        <div className="nle-sidebar-pane">
+         <div className="nle-sidebar-head">
+          <span>SCENES</span>
+          <button type="button" className="nle-mini-btn" disabled={busy||blocked||!media} onClick={()=>void detect()}>{edits.scenesDetected?"Rescan":"Detect"}</button>
+         </div>
+         <div className="nle-scene-list">
+          {!sortedCuts.length?(
+           <p className="nle-empty-note">No scene cuts detected yet. Click Detect to scan this video.</p>
+          ):sortedCuts.map((t,idx)=>(
+           <button key={idx} type="button" className="nle-scene-row" onClick={()=>seek(t)}>
+            <span className="nle-scene-bar" aria-hidden="true"/>
+            <span className="nle-scene-name">SCENE_{String(idx+1).padStart(2,"0")}</span>
+            <span className="nle-scene-time">{formatTime(t,2)}</span>
+           </button>
+          ))}
+         </div>
+         <div className="nle-sidebar-footer">
+          <div className="nle-cut-nav">
+           <button type="button" className="nle-mini-btn" disabled={busy||!cuts.length} onClick={()=>jumpCut(-1)}>← Prev</button>
+           <button type="button" className="nle-mini-btn" disabled={busy||!cuts.length} onClick={()=>jumpCut(1)}>Next →</button>
+          </div>
+          <label className="nle-snap-toggle">
+           <input type="checkbox" checked={snap} disabled={busy||!cuts.length} onChange={event=>setSnap(event.target.checked)}/>
+           <span>Snap trim to cuts</span>
+          </label>
+         </div>
+        </div>
+       )}
+
+       {sidebarTab==="captions"&&(
+        <div className="nle-sidebar-pane">
+         <div className="nle-sidebar-head">
+          <span>CAPTIONS</span>
+          <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={addCue}>+ Add</button>
+         </div>
+         <div className="nle-caption-scroll">
+          {!cues.length?(
+           <p className="nle-empty-note">Generate captions below or add one manually at the playhead.</p>
+          ):cues.map(cue=>(
+           <article key={cue.id} className="nle-cue-card" aria-label={"Caption "+cue.id}>
+            <div className="nle-cue-top">
+             <button type="button" className="nle-scene-time" onClick={()=>seek(cue.start)}>{formatTime(cue.start,2)}</button>
+             <button type="button" className="nle-cue-del" aria-label={"Remove caption "+cue.id} disabled={busy} onClick={()=>change({...historyRef.current.present,captions:cues.filter(item=>item.id!==cue.id)},"Remove caption")}>×</button>
+            </div>
+            <textarea aria-label={"Caption "+cue.id+" text"} value={cue.text} disabled={busy} onChange={event=>patchCue(cue.id,{text:event.target.value},true)} rows={2}/>
+            <div className="nle-cue-times">
+             <label>In<TimeField value={cue.start} label={"Caption "+cue.id+" start time"} disabled={busy} validate={value=>validateRange(value,cue.end,duration)??(isSubtitleInterval(value,cue.end)?null:"Keep 1ms gap")} onCommit={value=>patchCue(cue.id,{start:value})}/></label>
+             <label>Out<TimeField value={cue.end} label={"Caption "+cue.id+" end time"} disabled={busy} validate={value=>validateRange(cue.start,value,duration)??(isSubtitleInterval(cue.start,value)?null:"Keep 1ms gap")} onCommit={value=>patchCue(cue.id,{end:value})}/></label>
+            </div>
+           </article>
+          ))}
+         </div>
+         <div className="nle-sidebar-footer">
+          <button type="button" className="nle-mini-btn" disabled={busy||!media?.hasAudio} onClick={()=>void regenerate()}>Transcribe locally</button>
+          {!blocked&&outputCues.length>0&&<a className="nle-mini-btn" href={"data:application/x-subrip;charset=utf-8,"+encodeURIComponent(serializeSubRip(outputCues))} download={projectFileStem(file.name.replace(/\.[^.]+$/,""))+"-captions.srt"}>Download .srt</a>}
+         </div>
+        </div>
+       )}
+
+       {sidebarTab==="details"&&(
+        <div className="nle-sidebar-pane">
+         <div className="nle-sidebar-head"><span>CLIP DETAILS</span></div>
+         <dl className="nle-meta-list">
+          <div><dt>File</dt><dd>{file.name}</dd></div>
+          <div><dt>Duration</dt><dd>{duration?formatTime(duration):"Checking…"}</dd></div>
+          <div><dt>Selected</dt><dd>{valid?formatTime(end-start):"—"}</dd></div>
+          <div><dt>Scenes</dt><dd>{cuts.length||"—"}</dd></div>
+          <div><dt>Captions</dt><dd>{cues.length||"None"}</dd></div>
+         </dl>
+         <div className="nle-options-stack">
+          <label><input type="checkbox" checked={edits.includeSceneDetection} disabled={busy||blocked||!media} onChange={event=>change({...historyRef.current.present,includeSceneDetection:event.target.checked},"Change scene detection")}/><span>Auto-detect scene cuts</span></label>
+          <label><input type="checkbox" checked={includeCaptions} disabled={busy||blocked||!media?.hasAudio} onChange={event=>setIncludeCaptions(event.target.checked)}/><span>Generate captions on export</span></label>
+         </div>
+         <div className="nle-sidebar-footer">
+          <a className="nle-mini-btn" href={sourceUrl??undefined} download={file.name}>Download source</a>
+          {blocked&&<button type="button" className="nle-mini-btn" disabled={busy} onClick={()=>void backup()}>Full backup</button>}
+         </div>
+        </div>
+       )}
+      </aside>
+
+      {/* Center Video Preview Stage */}
+      <div className="nle-stage">
+       {blocked&&<section className="basic-preserved" role="status"><h3>This project is kept unchanged.</h3><p>It uses tools outside the simple editor. Start a copy or download a backup.</p><div><button type="button" className="nle-ghost-btn" disabled={busy} onClick={()=>void openFile(file,identity?.original??true)}>Start copy</button><button type="button" className="nle-ghost-btn" disabled={busy} onClick={()=>void backup()}>Backup</button></div></section>}
+       <div className="nle-viewport">
+        <video key={sourceUrl} ref={video} aria-label="Video preview" src={sourceUrl??undefined} controls playsInline preload="metadata" className="nle-video"
+         onTimeUpdate={event=>{const element=event.currentTarget;setCurrentTime(element.currentTime);if(selection.current&&element.currentTime>=end){element.pause();selection.current=false;}}}
+         onPause={()=>{selection.current=false;}} onError={()=>{setError("This browser cannot preview the source codec. Your original source remains available.");}}>
+         {sourceCaptions&&<track key={sourceCaptions} src={sourceCaptions} kind="captions" srcLang="und" label="Edited captions" default/>}
+        </video>
+       </div>
+
+       {/* Transport Bar */}
+       <div className="nle-transport">
+        <div className="nle-transport-left">
+         <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={()=>seek(0)}>Start</button>
+         <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={()=>seek(start)}>In</button>
+         <button type="button" className="nle-mini-btn" disabled={busy||!media} onClick={()=>void inspectEnd()}>Out</button>
+         <button type="button" className="nle-mini-btn" disabled={busy||!valid} onClick={()=>{if(video.current){video.current.currentTime=start;selection.current=true;void video.current.play().catch(()=>setError("Press play on the video to preview the selection."));}}}>Preview cut</button>
+        </div>
+        <div className="nle-transport-right">
+         {(history.past.length>0||history.future.length>0)&&<>
+          <button type="button" className="nle-mini-btn" disabled={busy||!history.past.length||blocked} onClick={()=>send({type:"undo"})}>Undo</button>
+          <button type="button" className="nle-mini-btn" disabled={busy||!history.future.length||blocked} onClick={()=>send({type:"redo"})}>Redo</button>
+         </>}
+         {result&&<a className="nle-export-link" href={result.url} download={result.name}>Download MP4 ↗</a>}
+         {busy&&<button type="button" className="nle-mini-btn" onClick={cancel}>Cancel</button>}
+        </div>
+       </div>
+
+       {(message||error)&&<p className={"nle-status"+(error?" is-error":"")} role={error?"alert":"status"}>{error||message}</p>}
+       {saveStatus.startsWith("Save failed")&&<div className="nle-status is-error" role="alert"><span>{historyMessage||"Browser storage failed."}</span><button type="button" className="nle-mini-btn" onClick={()=>setSaveAttempt(v=>v+1)}>Retry</button></div>}
+      </div>
+     </div>
+
+     {/* Full-Width Bottom Multi-Track Timeline */}
+     <SimpleTimeline key={identity?.id} duration={duration} start={start} end={end} currentTime={currentTime} videoRef={video} frameRate={media?.frameRate??null} cuts={cuts} snap={snap} disabled={busy||blocked||!media} cues={cues} onChange={changeRange} onSeek={seek}/>
+    </div>
+   )}
+  </section>
+ );
 }
