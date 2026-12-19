@@ -2,32 +2,29 @@
 
 <img src="frontend/public/cutmark-logo-transparent.png" alt="Cutmark logo" width="140">
 
-A minimal dark browser-based video editor for trimming clips, detecting scene changes, editing local English captions, and exporting a checked MP4 with `.srt` subtitles — all on your device.
+I wanted a simple video editor that runs right in the browser without having to open a heavy desktop app just to trim a clip, find cuts, or grab captions. Cutmark keeps everything on your device and exports a checked MP4 plus a separate `.srt` file.
 
-**Try it live:** [cutmark.dev](https://cutmark.dev)
+**Live:** [cutmark.dev](https://cutmark.dev)
 
 ![Cutmark preview](assets/preview.jpg)
 
-## Features
+## What it does
 
-- **NLE Studio Layout**: Clean `#0a0a0a` / `#111111` workspace with a window top bar, live centered timecode, `New` / `Export` controls, and a matte `#050505` preview stage.
-- **Icon Rail & Inspector Sidebar**: Switch between **Scenes** (`SCENE_01`, `SCENE_02`… with clickable jump timestamps and snap-to-cut), **Captions** (manual & Whisper-generated cues with `.srt` download), and **Details** (file metadata and export options).
-- **3-Track Multi-Track Timeline**:
-  - **V1**: Scene block segments, hairline cut markers, draggable trim handles, and exact in/out time fields.
-  - **A1**: Audio waveform strip.
-  - **T1**: Live caption cue blocks aligned to the ruler.
-- **On-Device Processing**: Uses WebCodecs when supported and falls back to FFmpeg WebAssembly, with Whisper Tiny English via Transformers.js for local transcription.
-- **Draft Persistence & Undo/Redo**: Autosaves drafts, source clips, captions, and the latest export in IndexedDB so work survives refreshes and failed retries.
+- **Clean editor layout** — dark workspace with a live timecode up top, a preview stage in the middle, and quick `New` / `Export` buttons.
+- **Scenes, captions & details sidebar** — scan for scene cuts (`SCENE_01`, `SCENE_02`…), click any timestamp to jump straight there, edit captions, or check clip details.
+- **3-track timeline** — **V1** shows your scene blocks, cut lines, and trim handles, **A1** shows an audio waveform strip, and **T1** shows where your captions sit.
+- **Runs locally** — uses WebCodecs when your browser supports it and falls back to FFmpeg WebAssembly, with Whisper Tiny English via Transformers.js for on-device captions.
+- **Saves your progress** — autosaves drafts, captions, and your last export in IndexedDB, with undo/redo so you don't lose work on a refresh.
 
-## Tech Stack
+## Stack
 
-- **Frontend**: Next.js, React, TypeScript, Tailwind CSS
-- **Media**: WebCodecs, FFmpeg WebAssembly (`@ffmpeg/ffmpeg`)
-- **Captions**: Transformers.js + Whisper Tiny English (runs locally, downloads on first use)
-- **Storage**: IndexedDB
-- **Deployment**: AWS CDK, S3, CloudFront, GitHub Actions
+- **Frontend:** Next.js, React, TypeScript, Tailwind CSS
+- **Video & audio:** WebCodecs, FFmpeg WebAssembly (`@ffmpeg/ffmpeg`)
+- **Captions:** Transformers.js + Whisper Tiny English (downloads the first time you use it)
+- **Storage:** IndexedDB
+- **Hosting:** AWS CDK, S3, CloudFront, GitHub Actions
 
-## Running Locally
+## Running it locally
 
 ```bash
 git clone https://github.com/KrishTday/Cutmark.git
@@ -38,7 +35,7 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-To run checks:
+To run tests, lint, or build:
 
 ```bash
 npm test
@@ -46,7 +43,7 @@ npm run lint
 npm run build
 ```
 
-> Builds and dev mode use Next.js Webpack so processing workers emit as executable JavaScript.
+> Dev and build use Next.js Webpack so the processing workers compile properly as JS.
 
 ## License
 
