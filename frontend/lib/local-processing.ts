@@ -155,8 +155,29 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 async function checkedExec(ffmpeg: FFmpeg, args: string[]) {
-  const code = await ffmpeg.exec(args);
-  if (code !== 0) throw new Error("The video processor failed (exit " + code + "). Retry with another source or a shorter selection.");
+  const recentLogs: string[] = [];
+  const capture = ({ message }: { message: string }) => {
+    const trimmed = message?.trim();
+    if (trimmed) {
+      recentLogs.push(trimmed);
+      if (recentLogs.length > 8) recentLogs.shift();
+    }
+  };
+  ffmpeg.on("log", capture);
+  let code = 1;
+  try {
+    code = await ffmpeg.exec(args);
+  } finally {
+    ffmpeg.off("log", capture);
+  }
+  if (code !== 0) {
+    const detail = recentLogs.filter((l) => /error|invalid|cannot|failed|not divisible|corrupt/i.test(l)).pop() ?? recentLogs.pop();
+    throw new Error(
+      detail
+        ? `Export failed (${detail}).`
+        : `The video processor failed (exit ${code}). Retry with another source or a shorter selection.`
+    );
+  }
 }
 
 async function removeFile(ffmpeg: FFmpeg, path: string) {
@@ -226,8 +247,18 @@ export async function processLocally(
 
   if(joined){
     if(!options.outputSpec)throw new Error("Joined export needs a measured output configuration.");
-    video=await processOrderedSources([{id:outputRanges[0].sourceId,file}],outputRanges,options.outputSpec,message=>onProgress("trimming","working",message),signal??new AbortController().signal,options.captionRender,options.titleRender,options.imageRender,options.forceFFmpeg);
-    onProgress("trimming","complete","Joined video is ready.");
+    try{
+      video=await processOrderedSources([{id:outputRanges[0].sourceId,file}],outputRanges,options.outputSpec,message=>onProgress("trimming","working",message),signal??new AbortController().signal,options.captionRender,options.titleRender,options.imageRender,options.forceFFmpeg);
+      onProgress("trimming","complete","Joined video is ready.");
+    }catch(error){
+      throwIfCancelled(signal);
+      onProgress("trimming","working","Switching to direct FFmpeg export…");
+      // Fall through to direct FFmpeg concat below for maximum compatibility
+      video=null;
+    }
+  }
+  if (video) {
+    // Already rendered by joined worker above
   } else if (canReuseOriginal) {
     // A full-length MP4 does not need an encode. Avoid loading the 32 MB WASM
     // core and preserve the original bytes and quality for the common case.
@@ -250,10 +281,6 @@ export async function processLocally(
       onProgress("trimming", "working", "WebCodecs is unavailable; preparing FFmpeg…");
     }
 
-    if(!renderedWithWebCodecs&&canUseWebCodecs()&&options.outputSpec){
-      video=await processOrderedSources([{id:outputRanges[0].sourceId,file}],outputRanges,options.outputSpec,message=>onProgress("trimming","working",message),signal??new AbortController().signal,options.captionRender,options.titleRender,options.imageRender,true);
-      renderedWithWebCodecs=true;
-    }
     if (!renderedWithWebCodecs) {
       ffmpeg = await abortable(getEngine((message) => onProgress("trimming", "working", message)), signal);
       throwIfCancelled(signal);
@@ -286,15 +313,16 @@ export async function processLocally(
           filters.push(outputRanges.map((_,index)=>"[v"+index+"]"+(audio?"[a"+index+"]":"")).join("")+"concat=n="+outputRanges.length+":v=1:a="+(audio?"1":"0")+"[joinedv]"+(audio?"[joineda]":""));
         }
         const spec=options.outputSpec;
-        const visual=spec?.framing?framingFilter(spec.sourceWidth!,spec.sourceHeight!,spec.width,spec.height,spec.framing):spec?.resize?"scale="+spec.width+":"+spec.height+":force_original_aspect_ratio=decrease:force_divisible_by=2,pad="+spec.width+":"+spec.height+":(ow-iw)/2:(oh-ih)/2,setsar=1":null;
-        if(joined&&visual)filters.push("[joinedv]"+visual+"[finalv]");
+        const evenFilter="scale=trunc(iw/2)*2:trunc(ih/2)*2";
+        const visual=spec?.framing?framingFilter(spec.sourceWidth!,spec.sourceHeight!,spec.width,spec.height,spec.framing):spec?.resize?"scale="+spec.width+":"+spec.height+":force_original_aspect_ratio=decrease:force_divisible_by=2,pad="+spec.width+":"+spec.height+":(ow-iw)/2:(oh-ih)/2,setsar=1":evenFilter;
+        if(joined)filters.push("[joinedv]"+visual+"[finalv]");
         if(joined&&audio&&spec?.audioAdjustments)filters.push("[joineda]"+audioFilter(spec.audioAdjustments,outputDuration)+"[finala]");
         await checkedExec(ffmpeg, [
-          ...(joined?["-i",input,"-filter_complex",filters.join(";"),"-map",visual?"[finalv]":"[joinedv]",...(audio?["-map",spec?.audioAdjustments?"[finala]":"[joineda]"]:["-an"])]:["-ss", String(trimStart), "-i", input, "-t", String(trimEnd - trimStart)]),
+          ...(joined?["-i",input,"-filter_complex",filters.join(";"),"-map","[finalv]",...(audio?["-map",spec?.audioAdjustments?"[finala]":"[joineda]"]:["-an"])]:["-ss", String(trimStart), "-i", input, "-t", String(Math.max(0.05, trimEnd - trimStart))]),
           ...(!joined?["-map", "0:v:0", ...(options.outputSpec?.audio===false?["-an"]:["-map","0:a:0?"])]:[]),
-          ...(!joined&&visual?["-vf",visual]:[]),
+          ...(!joined?["-vf",visual]:[]),
           ...(!joined&&audio&&spec?.audioAdjustments?["-af",audioFilter(spec.audioAdjustments,outputDuration)]:[]),
-          "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-crf", String(options.captionRender?Math.min(18,options.outputSpec?.crf??23):options.outputSpec?.crf??23),
+          "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-crf", String(options.captionRender?Math.min(18,options.outputSpec?.crf??23):options.outputSpec?.crf??23),
           "-c:a", "aac", "-b:a", String(options.outputSpec?.audioBitrate??128000), "-movflags", "+faststart", "-stats_period", "0.5", output,
         ]);
       } finally {
@@ -441,7 +469,7 @@ async function processOrderedSources(sources:{id:string;file:Blob}[],ranges:Sour
    await ffmpeg.writeFile(input,await fetchFile(sources[i].file));
    let mono=false;
    if(spec.audio){const {Input,BlobSource,ALL_FORMATS}=await import("mediabunny");const probe=new Input({source:new BlobSource(sources[i].file),formats:ALL_FORMATS});try{const audio=await probe.getPrimaryAudioTrack();mono=Boolean(audio&&await audio.getNumberOfChannels()===1);}finally{probe.dispose();}}
-   await checkedExec(ffmpeg,["-i",input,"-map","0:v:0",...(spec.audio?["-map","0:a:0?"]:["-an"]),"-fps_mode","passthrough","-enc_time_base:v","-1","-c:v","libx264","-preset","ultrafast","-crf",String(Math.min(12,spec.crf)),"-pix_fmt","yuv420p","-c:a","aac",...(mono?["-af","pan=stereo|c0=c0|c1=c0"]:[]),"-ac","2","-ar","48000","-b:a","192000","-movflags","+faststart",output]);
+   await checkedExec(ffmpeg,["-i",input,"-map","0:v:0",...(spec.audio?["-map","0:a:0?"]:["-an"]),"-vf","scale=trunc(iw/2)*2:trunc(ih/2)*2","-c:v","libx264","-preset","ultrafast","-crf",String(Math.max(18,spec.crf)),"-pix_fmt","yuv420p","-c:a","aac",...(mono?["-af","pan=stereo|c0=c0|c1=c0"]:[]),"-ac","2","-ar","48000","-b:a","192000","-movflags","+faststart",output]);
    const bytes=await ffmpeg.readFile(output) as Uint8Array,buffer=new ArrayBuffer(bytes.byteLength);new Uint8Array(buffer).set(bytes);prepared.push({id:sources[i].id,file:new Blob([buffer],{type:"video/mp4"})});
    await Promise.all([input,output].map(path=>removeFile(ffmpeg!,path)));
   }

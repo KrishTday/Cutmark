@@ -373,26 +373,29 @@ export default function CutmarkStudio() {
     if (!file || !media || !clips.length) return;
     setExporting(true);
     setError("");
-    setStatus("Exporting video…");
+    setStatus("Preparing export…");
     try {
-      const ranges = clips.map((c) => ({
-        id: c.id,
-        sourceId: "source",
-        start: c.sourceStart,
-        end: c.sourceEnd,
-      }));
+      const safeDur = media.duration;
+      const ranges = clips
+        .map((c) => {
+          const s = Math.max(0, Math.min(safeDur - 0.05, c.sourceStart));
+          const e = Math.max(s + 0.05, Math.min(safeDur, c.sourceEnd));
+          return { id: c.id, sourceId: "source", start: s, end: e };
+        })
+        .filter((r) => r.end > r.start + 0.01);
+      if (!ranges.length) throw new Error("Nothing to export.");
       const spec = outputSpec(media.width, media.height, media.hasAudio);
       const out = await processLocally(
         file,
         ranges[0].start,
-        ranges[ranges.length - 1].end,
+        ranges.length === 1 ? ranges[0].end : ranges[ranges.length - 1].end,
         (_phase, _st, msg) => setStatus(msg),
-        { sourceDuration: media.duration, sceneDetection: false, captions: false, ranges, outputSpec: spec }
+        { sourceDuration: safeDur, sceneDetection: false, captions: false, ranges, outputSpec: spec }
       );
       if (downloadUrl) URL.revokeObjectURL(downloadUrl);
       const dl = URL.createObjectURL(out.video);
       setDownloadUrl(dl);
-      setStatus("Ready — click Download.");
+      setStatus("Ready — click Download MP4.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Export failed.");
       setStatus("");
