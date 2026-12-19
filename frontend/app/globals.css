@@ -12,16 +12,16 @@ html {
 
 body {
   min-height: 100vh;
-  background-color: #101116;
-  background-image:
-    radial-gradient(ellipse at 50% -30%, rgba(144, 125, 204, 0.12), transparent 55%);
-  background-attachment: fixed;
-  color: #f3f2f7;
+  background-color: #0a0a0a;
+  background-image: none;
+  color: #ededec;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: #b8a5ff;
-  color: #101116;
+  background: rgba(237, 237, 236, 0.16);
+  color: #ededec;
 }
 
 @keyframes process-sweep {
@@ -34,14 +34,14 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid #c9bdff;
+  outline: 1px solid rgba(237, 237, 236, 0.55);
   outline-offset: 2px;
 }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-track { background: #101116; }
-::-webkit-scrollbar-thumb { border: 2px solid #101116; border-radius: 999px; background: #3b3c47; }
-::-webkit-scrollbar-thumb:hover { background: #56545f; }
+::-webkit-scrollbar-track { background: #0a0a0a; }
+::-webkit-scrollbar-thumb { border: 2px solid #0a0a0a; border-radius: 999px; background: #262624; }
+::-webkit-scrollbar-thumb:hover { background: #3b3b38; }
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -411,3 +411,182 @@ body:has(.basic-editor){background-image:none}
 .basic-preserved>div{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
 @media(max-width:1000px){.basic-editor-grid{grid-template-columns:1fr}.basic-details{border-left:0;border-top:1px solid #383a44}.basic-details dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}}
 @media(max-width:600px){.basic-intro{padding:22px 0}.basic-intro h1{font-size:26px}.basic-edit-column{padding:14px}.basic-editor-header{padding:14px}.basic-video{max-height:260px}.basic-options{grid-template-columns:1fr;gap:8px}.basic-preview-actions .basic-button{font-size:11px;padding-inline:8px}.basic-preview-actions>span{width:100%;margin-left:0}.basic-cuts>span{width:100%;margin-left:0}.basic-recent{padding:16px}.basic-recent li{flex-wrap:wrap}.basic-recent li>div{flex-basis:100%}.basic-details dl{grid-template-columns:1fr}.basic-undo{margin-left:0}.basic-section-heading>span{font-size:11px}}
+
+/* Architectural editorial theme override — matches minimal dark showcase */
+.timeline-tool {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #111111;
+  color: #c8c8c3;
+}
+.timeline-tool:hover {
+  background: #1a1a19;
+  color: #ededec;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.timeline-tool[aria-pressed="true"] {
+  border-color: #ededec;
+  background: #ededec;
+  color: #0a0a0a;
+}
+
+.home-import,
+.home-loading,
+.basic-editor,
+.editor-shell {
+  background: #111111;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.home-panel-heading,
+.home-import-trust,
+.home-library,
+.home-project,
+.home-project-grid,
+.home-resume-note,
+.home-workflow,
+.home-backup > details,
+.basic-editor-header,
+.basic-trim,
+.basic-details,
+.basic-details dl > div,
+.basic-processing,
+.basic-captions,
+.basic-caption-list article,
+.basic-recent,
+.basic-recent li,
+.basic-output-review {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.home-eyebrow,
+.home-intro > div > p:last-child,
+.home-import-body > p,
+.home-example-label,
+.home-project-source,
+.home-project-meta,
+.home-resume-note,
+.home-workflow li p,
+.home-storage,
+.basic-intro p,
+.basic-editor-header p,
+.basic-details dt,
+.basic-details p {
+  color: #9a9a95;
+}
+
+.home-primary,
+.basic-primary {
+  background: #ededec;
+  border-color: #ededec;
+  color: #0a0a0a;
+}
+.home-primary:hover:not(:disabled),
+.basic-primary:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+
+.home-secondary,
+.basic-button {
+  background: #111111;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ededec;
+}
+.home-secondary:hover:not(:disabled),
+.basic-button:hover:not(:disabled) {
+  background: #1a1a19;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.home-import.is-dragging {
+  border-color: rgba(237, 237, 236, 0.65);
+  background: #161615;
+  outline-color: rgba(237, 237, 236, 0.4);
+}
+
+.home-take {
+  border-color: rgba(237, 237, 236, 0.28);
+  background: #1c1c1a;
+  color: #ededec;
+}
+.home-take::after {
+  background: repeating-linear-gradient(90deg, rgba(237, 237, 236, 0.55) 0 2px, transparent 2px 5px);
+}
+.home-example-join,
+.home-step {
+  color: #ededec;
+}
+
+.editor-shell {
+  --editor-stage: #070707;
+  --editor-panel: #111111;
+  --editor-line: rgba(255, 255, 255, 0.08);
+}
+.editor-shell > header,
+.basic-editor-header {
+  background: #111111;
+}
+.editor-shell .workspace-grid > div:first-child,
+.basic-details,
+.basic-timeline,
+.basic-options > label {
+  background: #0d0d0d;
+}
+.editor-shell .workspace-trim,
+.editor-shell .workspace-inspector {
+  background: #111111;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.editor-shell .workspace-desktop-tabs button[aria-pressed="true"] {
+  border-bottom-color: #ededec;
+  color: #ededec;
+}
+.editor-shell .timeline-tool {
+  background: #151514;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #d4d4cf;
+}
+.editor-shell .timeline-tool:hover:not(:disabled) {
+  background: #1f1f1d;
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.editor-shell .timeline-tool[aria-pressed="true"] {
+  background: #ededec;
+  color: #0a0a0a;
+  border-color: #ededec;
+}
+.editor-shell .transport-primary > button:first-child {
+  background: #ededec;
+  color: #0a0a0a;
+}
+.basic-video {
+  background: #070707;
+}
+.basic-timeline {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.basic-selection {
+  background: rgba(237, 237, 236, 0.09);
+  border-block-color: rgba(237, 237, 236, 0.45);
+}
+.basic-cut,
+.basic-playhead {
+  background: #ededec;
+}
+.basic-preserved {
+  border-left-color: #ededec;
+  background: #161615;
+}
+.basic-editor input[type="checkbox"] {
+  accent-color: #ededec;
+}
+.editor-shell input[type="text"],
+.editor-shell input[type="search"],
+.editor-shell input[type="number"],
+.editor-shell select,
+.home-search input {
+  background: #0a0a0a;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ededec;
+}
+
