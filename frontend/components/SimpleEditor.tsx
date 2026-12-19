@@ -139,7 +139,6 @@ export default function SimpleEditor(){
    {/* Window Top Bar */}
    <header className="nle-topbar">
     <div className="nle-topbar-left">
-     <div className="nle-dots" aria-hidden="true"><span/><span/><span/></div>
      <div className="nle-title-group">
       <h2>{file?loaded?.title??file.name:"New project"}</h2>
       <span className="nle-save-pill" role="status">{file?displayedSave:"Drop a video to start"}</span>

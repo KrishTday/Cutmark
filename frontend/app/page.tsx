@@ -6,8 +6,7 @@ export default function Home() {
     <main className="mx-auto min-h-screen max-w-[1440px] px-4 pb-8 pt-3 sm:px-6 lg:px-8">
       <a href="#main-content" className="home-skip">Skip to content</a>
       <header className="mb-4 flex h-[48px] items-center justify-between border-b border-white/[0.08]">
-        <HomeLink className="flex items-center gap-2.5 text-[#ededec]">
-          <span className="size-2 rounded-full bg-[#ededec]" aria-hidden="true" />
+        <HomeLink className="flex items-center text-[#ededec]">
           <span className="text-[14px] font-medium tracking-[-0.02em]">Cutmark</span>
         </HomeLink>
         <div className="flex items-center gap-4 text-[12px] text-[#9a9a95]">
