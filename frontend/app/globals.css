@@ -174,9 +174,111 @@ button {
 /* ---------- Middle Workspace ---------- */
 .studio-middle {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: 48px 280px minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
+}
+
+.studio-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  background: #0d0d0d;
+  border-right: 1px solid var(--border);
+}
+
+.rail-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.rail-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rail-btn:hover {
+  color: var(--text);
+  background: var(--panel-alt);
+}
+
+.rail-btn.active {
+  color: var(--text);
+  background: #1d1d1b;
+  border-color: var(--border-strong);
+}
+
+.insp-clip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.insp-clip-row {
+  display: grid;
+  grid-template-columns: 2px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.insp-clip-row:hover {
+  border-color: var(--border-strong);
+  background: #1d1d1b;
+}
+
+.insp-clip-row.selected {
+  border-color: var(--text);
+  background: #222220;
+}
+
+.insp-clip-bar {
+  height: 16px;
+  background: rgba(237, 237, 236, 0.55);
+  border-radius: 1px;
+}
+
+.insp-clip-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.insp-clip-fill {
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.insp-clip-row.selected .insp-clip-fill {
+  background: rgba(237, 237, 236, 0.35);
+}
+
+.insp-clip-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-dim);
 }
 
 .studio-monitor {
@@ -266,10 +368,10 @@ button {
   color: #f2b4b4;
 }
 
-/* ---------- Right Inspector ---------- */
+/* ---------- Left Inspector ---------- */
 .studio-inspector {
   background: var(--panel);
-  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
   padding: 16px;
   overflow-y: auto;
   display: flex;
@@ -522,9 +624,17 @@ button {
     grid-template-columns: 1fr;
   }
 
+  .studio-rail {
+    flex-direction: row;
+    justify-content: center;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 8px;
+  }
+
   .studio-inspector {
-    border-left: none;
-    border-top: 1px solid var(--border);
+    border-right: none;
+    border-bottom: 1px solid var(--border);
   }
 
   .tl-hint {

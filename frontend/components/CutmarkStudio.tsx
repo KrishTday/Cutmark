@@ -88,6 +88,7 @@ export default function CutmarkStudio() {
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [sideTab, setSideTab] = useState<"clips" | "effects" | "transform" | "settings">("clips");
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -493,8 +494,164 @@ export default function CutmarkStudio() {
         </div>
       </header>
 
-      {/* Monitor + Inspector */}
+      {/* Left Icon Rail + Inspector + Monitor */}
       <main className="studio-middle">
+        <nav className="studio-rail" aria-label="Editor tools">
+          <button type="button" className={`rail-btn${sideTab === "clips" ? " active" : ""}`} title="Clips" aria-label="Clips" onClick={() => setSideTab("clips")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="14" height="12" rx="2"/><path d="M8 20h10a2 2 0 0 0 2-2V8"/></svg>
+          </button>
+          <button type="button" className={`rail-btn${sideTab === "effects" ? " active" : ""}`} title="Effects & Color" aria-label="Effects & Color" onClick={() => setSideTab("effects")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </button>
+          <button type="button" className={`rail-btn${sideTab === "transform" ? " active" : ""}`} title="Zoom & Framing" aria-label="Zoom & Framing" onClick={() => setSideTab("transform")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+          </button>
+          <button type="button" className={`rail-btn${sideTab === "settings" ? " active" : ""}`} title="Speed & Audio" aria-label="Speed & Audio" onClick={() => setSideTab("settings")}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </nav>
+
+        {/* Left Inspector */}
+        <aside className="studio-inspector">
+          {sideTab === "clips" && (
+            <div className="insp-section">
+              <div className="insp-head">
+                <span className="insp-label">Clips</span>
+                {clips.length > 0 && <span className="insp-clip-time">{clips.length}</span>}
+              </div>
+              {!layout.items.length ? (
+                <p className="insp-empty">Import a video to see your clips here. Press C to split into separate clips.</p>
+              ) : (
+                <div className="insp-clip-list">
+                  {layout.items.map(({ clip, start, length }) => {
+                    const barPct = layout.total ? Math.max(18, Math.round((length / layout.total) * 100)) : 100;
+                    const isSel = selectedClip?.id === clip.id;
+                    return (
+                      <button
+                        key={clip.id}
+                        type="button"
+                        className={`insp-clip-row${isSel ? " selected" : ""}`}
+                        onClick={() => { setSelectedId(clip.id); seekTimeline(start); }}
+                      >
+                        <span className="insp-clip-bar" aria-hidden="true" />
+                        <span className="insp-clip-info">
+                          <span style={{ fontSize: 12, color: "#ededec" }}>{clip.label}</span>
+                          <span className="insp-clip-fill" style={{ width: `${barPct}%` }} />
+                        </span>
+                        <span className="insp-clip-time">{fmt(length)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {sideTab === "effects" && (
+            !selectedClip ? (
+              <p className="insp-empty">Load a video to adjust looks, color, and effects.</p>
+            ) : (
+              <>
+                <div className="insp-section">
+                  <div className="insp-head">
+                    <span className="insp-label">Looks · {selectedClip.label}</span>
+                    <button type="button" className="insp-reset" onClick={() => updateFx(DEFAULT_FX)}>Reset</button>
+                  </div>
+                  <div className="insp-presets">
+                    {PRESETS.map((p) => (
+                      <button key={p.name} type="button" className="s-btn" onClick={() => updateFx(p.fx)}>{p.name}</button>
+                    ))}
+                  </div>
+                  {clips.length > 1 && (
+                    <button type="button" className="s-btn" onClick={applyFxToAll}>Apply look to all clips</button>
+                  )}
+                </div>
+
+                <div className="insp-section">
+                  <span className="insp-label">Color &amp; Effects</span>
+                  <label className="insp-slider">
+                    <span>Brightness <b>{selectedClip.fx.brightness}%</b></span>
+                    <input type="range" min={50} max={150} value={selectedClip.fx.brightness} onChange={(e) => updateFx({ brightness: +e.target.value })} />
+                  </label>
+                  <label className="insp-slider">
+                    <span>Contrast <b>{selectedClip.fx.contrast}%</b></span>
+                    <input type="range" min={50} max={150} value={selectedClip.fx.contrast} onChange={(e) => updateFx({ contrast: +e.target.value })} />
+                  </label>
+                  <label className="insp-slider">
+                    <span>Saturation <b>{selectedClip.fx.saturate}%</b></span>
+                    <input type="range" min={0} max={200} value={selectedClip.fx.saturate} onChange={(e) => updateFx({ saturate: +e.target.value })} />
+                  </label>
+                  <label className="insp-slider">
+                    <span>Warmth <b>{selectedClip.fx.warmth}%</b></span>
+                    <input type="range" min={0} max={60} value={selectedClip.fx.warmth} onChange={(e) => updateFx({ warmth: +e.target.value })} />
+                  </label>
+                  <label className="insp-slider">
+                    <span>Blur <b>{selectedClip.fx.blur}px</b></span>
+                    <input type="range" min={0} max={10} step={0.5} value={selectedClip.fx.blur} onChange={(e) => updateFx({ blur: +e.target.value })} />
+                  </label>
+                  <label className="insp-slider">
+                    <span>Vignette <b>{selectedClip.fx.vignette}%</b></span>
+                    <input type="range" min={0} max={85} value={selectedClip.fx.vignette} onChange={(e) => updateFx({ vignette: +e.target.value })} />
+                  </label>
+                </div>
+              </>
+            )
+          )}
+
+          {sideTab === "transform" && (
+            !selectedClip ? (
+              <p className="insp-empty">Load a video to zoom, pan, rotate, or flip.</p>
+            ) : (
+              <div className="insp-section">
+                <span className="insp-label">Transform · {selectedClip.label}</span>
+                <label className="insp-slider">
+                  <span>Zoom <b>{selectedClip.fx.zoom}%</b></span>
+                  <input type="range" min={100} max={250} value={selectedClip.fx.zoom} onChange={(e) => {
+                    const nextZoom = +e.target.value;
+                    updateFx(nextZoom <= 100 ? { zoom: 100, panX: 0, panY: 0 } : { zoom: nextZoom });
+                  }} />
+                </label>
+                {selectedClip.fx.zoom > 100 && (
+                  <div className="insp-row">
+                    <button type="button" className="s-btn" onClick={() => updateFx({ panX: 0, panY: 0 })}>Center pan</button>
+                    <span className="tl-hint">Drag video to pan</span>
+                  </div>
+                )}
+                <div className="insp-row">
+                  <button type="button" className="s-btn" onClick={() => updateFx({ rotate: (selectedClip.fx.rotate + 90) % 360 })}>
+                    Rotate {selectedClip.fx.rotate}°
+                  </button>
+                  <button type="button" className={`s-btn${selectedClip.fx.flipX ? " active" : ""}`} onClick={() => updateFx({ flipX: !selectedClip.fx.flipX })}>
+                    Flip
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+
+          {sideTab === "settings" && (
+            !selectedClip ? (
+              <p className="insp-empty">Load a video to adjust playback speed and audio.</p>
+            ) : (
+              <div className="insp-section">
+                <div className="insp-head">
+                  <span className="insp-label">Speed &amp; Audio</span>
+                  <button type="button" className={`s-btn${selectedClip.muted ? " active" : ""}`} onClick={() => updateClip({ muted: !selectedClip.muted })}>
+                    {selectedClip.muted ? "Muted" : "Audio on"}
+                  </button>
+                </div>
+                <div className="insp-row">
+                  {SPEEDS.map((sp) => (
+                    <button key={sp} type="button" className={`s-btn${selectedClip.speed === sp ? " active" : ""}`} onClick={() => updateClip({ speed: sp })}>
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )
+          )}
+        </aside>
+
         <section
           className={`studio-monitor${dragging ? " dragging" : ""}`}
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -557,133 +714,6 @@ export default function CutmarkStudio() {
             <div className={`monitor-toast${error ? " error" : ""}`}>{error || status}</div>
           )}
         </section>
-
-        {/* Inspector */}
-        <aside className="studio-inspector">
-          {!selectedClip ? (
-            <p className="insp-empty">Load a video to adjust color, effects, speed, and framing.</p>
-          ) : (
-            <>
-              <div className="insp-section">
-                <div className="insp-head">
-                  <span className="insp-label">{selectedClip.label} · Looks</span>
-                  <button
-                    type="button"
-                    className="insp-reset"
-                    onClick={() => updateFx(DEFAULT_FX)}
-                  >
-                    Reset
-                  </button>
-                </div>
-                <div className="insp-presets">
-                  {PRESETS.map((p) => (
-                    <button
-                      key={p.name}
-                      type="button"
-                      className="s-btn"
-                      onClick={() => updateFx(p.fx)}
-                    >
-                      {p.name}
-                    </button>
-                  ))}
-                </div>
-                {clips.length > 1 && (
-                  <button type="button" className="s-btn" onClick={applyFxToAll}>
-                    Apply look to all clips
-                  </button>
-                )}
-              </div>
-
-              <div className="insp-section">
-                <span className="insp-label">Color &amp; Effects</span>
-                <label className="insp-slider">
-                  <span>Brightness <b>{selectedClip.fx.brightness}%</b></span>
-                  <input type="range" min={50} max={150} value={selectedClip.fx.brightness} onChange={(e) => updateFx({ brightness: +e.target.value })} />
-                </label>
-                <label className="insp-slider">
-                  <span>Contrast <b>{selectedClip.fx.contrast}%</b></span>
-                  <input type="range" min={50} max={150} value={selectedClip.fx.contrast} onChange={(e) => updateFx({ contrast: +e.target.value })} />
-                </label>
-                <label className="insp-slider">
-                  <span>Saturation <b>{selectedClip.fx.saturate}%</b></span>
-                  <input type="range" min={0} max={200} value={selectedClip.fx.saturate} onChange={(e) => updateFx({ saturate: +e.target.value })} />
-                </label>
-                <label className="insp-slider">
-                  <span>Warmth <b>{selectedClip.fx.warmth}%</b></span>
-                  <input type="range" min={0} max={60} value={selectedClip.fx.warmth} onChange={(e) => updateFx({ warmth: +e.target.value })} />
-                </label>
-                <label className="insp-slider">
-                  <span>Blur <b>{selectedClip.fx.blur}px</b></span>
-                  <input type="range" min={0} max={10} step={0.5} value={selectedClip.fx.blur} onChange={(e) => updateFx({ blur: +e.target.value })} />
-                </label>
-                <label className="insp-slider">
-                  <span>Vignette <b>{selectedClip.fx.vignette}%</b></span>
-                  <input type="range" min={0} max={85} value={selectedClip.fx.vignette} onChange={(e) => updateFx({ vignette: +e.target.value })} />
-                </label>
-              </div>
-
-              <div className="insp-section">
-                <span className="insp-label">Transform</span>
-                <label className="insp-slider">
-                  <span>Zoom <b>{selectedClip.fx.zoom}%</b></span>
-                  <input type="range" min={100} max={250} value={selectedClip.fx.zoom} onChange={(e) => {
-                    const nextZoom = +e.target.value;
-                    updateFx(nextZoom <= 100 ? { zoom: 100, panX: 0, panY: 0 } : { zoom: nextZoom });
-                  }} />
-                </label>
-                {selectedClip.fx.zoom > 100 && (
-                  <div className="insp-row">
-                    <button type="button" className="s-btn" onClick={() => updateFx({ panX: 0, panY: 0 })}>
-                      Center pan
-                    </button>
-                    <span className="tl-hint">Drag video to pan</span>
-                  </div>
-                )}
-                <div className="insp-row">
-                  <button
-                    type="button"
-                    className="s-btn"
-                    onClick={() => updateFx({ rotate: (selectedClip.fx.rotate + 90) % 360 })}
-                  >
-                    Rotate {selectedClip.fx.rotate}°
-                  </button>
-                  <button
-                    type="button"
-                    className={`s-btn${selectedClip.fx.flipX ? " active" : ""}`}
-                    onClick={() => updateFx({ flipX: !selectedClip.fx.flipX })}
-                  >
-                    Flip
-                  </button>
-                </div>
-              </div>
-
-              <div className="insp-section">
-                <div className="insp-head">
-                  <span className="insp-label">Speed &amp; Audio</span>
-                  <button
-                    type="button"
-                    className={`s-btn${selectedClip.muted ? " active" : ""}`}
-                    onClick={() => updateClip({ muted: !selectedClip.muted })}
-                  >
-                    {selectedClip.muted ? "Muted" : "Audio on"}
-                  </button>
-                </div>
-                <div className="insp-row">
-                  {SPEEDS.map((sp) => (
-                    <button
-                      key={sp}
-                      type="button"
-                      className={`s-btn${selectedClip.speed === sp ? " active" : ""}`}
-                      onClick={() => updateClip({ speed: sp })}
-                    >
-                      {sp}×
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-        </aside>
       </main>
 
       {/* Bottom Timeline */}
