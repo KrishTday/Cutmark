@@ -567,20 +567,19 @@ export default function CutmarkStudio() {
           <button type="button" className="s-btn" onClick={() => inputRef.current?.click()}>
             {file ? "Replace" : "Import"}
           </button>
-          {downloadUrl ? (
-            <a className="s-btn primary" href={downloadUrl} download={`cutmark-${file?.name ?? "export.mp4"}`}>
+          {downloadUrl && (
+            <a className="s-btn" href={downloadUrl} download={`cutmark-${file?.name ?? "export.mp4"}`}>
               Download MP4
             </a>
-          ) : (
-            <button
-              type="button"
-              className="s-btn primary"
-              disabled={!file || exporting || !clips.length}
-              onClick={() => void exportVideo()}
-            >
-              {exporting ? "Exporting…" : "Export"}
-            </button>
           )}
+          <button
+            type="button"
+            className="s-btn primary"
+            disabled={!file || exporting || !clips.length}
+            onClick={() => void exportVideo()}
+          >
+            {exporting ? "Exporting…" : "Export"}
+          </button>
           <input
             ref={inputRef}
             type="file"
